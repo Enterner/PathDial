@@ -1,0 +1,589 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Input;
+using System.Windows.Threading;
+using PathDial.Core;
+using PathDial.Windows;
+
+namespace PathDial.Desktop;
+
+public abstract class Bindable : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+    protected void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
+}
+
+public sealed class NodeRow(Node node) : Bindable
+{
+    public Node Node { get; } = node;
+    public string Name => Node.Name;
+    public string Protocol => Node.Provider is null ? Node.Protocol : $"{Node.Protocol} · {Node.Provider}";
+    private bool selected;
+    private string delay = "未测速";
+
+    public bool Selected
+    {
+        get => selected;
+        set { if (selected != value) { selected = value; Changed(); } }
+    }
+
+    public string Delay
+    {
+        get => delay;
+        set { if (delay != value) { delay = value; Changed(); } }
+    }
+}
+
+public sealed class AppRow(AppProfile app, Action<AppRow, bool> toggle) : Bindable
+{
+    public AppProfile App { get; private set; } = app;
+    public string Name => App.Name;
+    public string Path => App.Path;
+    public bool Chosen
+    {
+        get => App.Selected;
+        set { if (App.Selected != value) toggle(this, value); }
+    }
+
+    private string status = "未接管";
+    public string Status { get => status; set { if (status != value) { status = value; Changed(); } } }
+
+    internal void Set(AppProfile value)
+    {
+        App = value;
+        Changed(nameof(Chosen));
+        Changed(nameof(Name));
+        Changed(nameof(Path));
+    }
+}
+
+public sealed class RuleRow(SubnetRule rule, Action<RuleRow, bool> toggle) : Bindable
+{
+    public SubnetRule Rule { get; private set; } = rule;
+    public string Title => string.IsNullOrWhiteSpace(Rule.Name) ? Rule.Subnet : Rule.Name;
+    public string Description => $"{Rule.Subnet}  ·  {Rule.Interface}  ·  " +
+        (Rule.Mode == SubnetRule.Restrict ? "网卡专网限制" : "网段强制绑定");
+    public bool Chosen
+    {
+        get => Rule.Enabled;
+        set { if (Rule.Enabled != value) toggle(this, value); }
+    }
+
+    internal void Set(SubnetRule value)
+    {
+        Rule = value;
+        Changed(nameof(Chosen));
+        Changed(nameof(Title));
+        Changed(nameof(Description));
+    }
+}
+
+public sealed record Choice(string Key, string Name);
+
+internal sealed class Command(Func<Task> run, Func<bool>? enabled = null) : ICommand
+{
+    public event EventHandler? CanExecuteChanged;
+    public bool CanExecute(object? parameter) => enabled?.Invoke() ?? true;
+    public async void Execute(object? parameter) => await run();
+    internal void Refresh() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
+}
+
+public sealed class ViewModel : Bindable, IAsyncDisposable
+{
+    private readonly SettingsStore store;
+    private readonly WindowsPlatform platform;
+    private readonly Session session;
+    private readonly SubnetManager subnets;
+    private readonly LatencyScheduler scheduler;
+    private readonly Dispatcher dispatcher;
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly Dictionary<string, NodeRow> rows = new(StringComparer.Ordinal);
+    private readonly bool demo;
+    private readonly Command[] commands;
+    private Settings settings;
+    private int page;
+    private long displayedGeneration = -1;
+    private NodeRow? visualSelection;
+    private bool linkOnline = true;
+    private bool busy;
+    private bool ticking;
+    private bool testing;
+    private bool demoConnected;
+    private bool closing;
+    private string search = "";
+    private string status;
+    private string subscriptionUrl = "";
+    private string subnetStatus = "尚未应用网段规则。";
+    private string diagnostics = "正在检查权限与驱动…";
+    private IReadOnlyList<NodeRow> filteredNodes = [];
+    private IReadOnlyList<Choice> adapters = [];
+    private NodeRow[] nodes = [];
+    private Task? pending;
+    private Task? tickTask;
+
+    public event Action<string, string>? TrayNotice;
+
+    internal ViewModel(SettingsStore store, Settings initial, string message, Dispatcher dispatcher, bool demo)
+    {
+        this.store = store;
+        this.dispatcher = dispatcher;
+        this.demo = demo;
+        settings = initial;
+        status = message;
+        platform = new(store);
+        session = new(platform);
+        subnets = new(platform, store);
+        scheduler = new(demo ? DemoProbeAsync : session.ProbeAsync);
+        scheduler.Changed += OnLatency;
+        ToggleCommand = new Command(() => RunAsync(ToggleAsync), () => !busy && (IsActive || HasNodes || settings.Subscription is not null || demo));
+        RecoverCommand = new Command(() => RunAsync(async token => { await session.RecoverAsync(token); Status = "代理已恢复。"; }), () => !busy && IsBlocked);
+        TestOneCommand = new Command(() => TestAsync(false), () => !busy && !testing && SelectedRow is not null && !IsBlocked && LinkOnline);
+        TestAllCommand = new Command(() => TestAsync(true), () => !busy && !testing && HasNodes && !IsBlocked && LinkOnline);
+        ImportUrlCommand = new Command(() => ImportAsync(new(subscriptionUrl.Trim(), true)), () => CanConfigure && !string.IsNullOrWhiteSpace(subscriptionUrl));
+        RefreshCommand = new Command(() => settings.Subscription is { } source ? ImportAsync(source) : Task.CompletedTask,
+            () => CanConfigure && settings.Subscription is not null);
+        AdapterCommand = new Command(() => RunAsync(RefreshAdaptersAsync), () => !busy);
+        DiagnosticsCommand = new Command(() => RunAsync(RefreshDiagnosticsAsync), () => !busy);
+        ApplySubnetCommand = new Command(() => RunAsync(async token =>
+        {
+            if (demo) SubnetStatus = "演示规则已应用。";
+            else SubnetStatus = await subnets.ApplyAsync(settings.SubnetRules, token);
+            Status = SubnetStatus;
+        }, subnetOperation: true), () => !busy);
+        ClearSubnetCommand = new Command(() => RunAsync(async token =>
+        {
+            if (!demo) await subnets.ClearAsync(token);
+            SubnetStatus = "网段规则已释放。";
+            Status = SubnetStatus;
+        }, subnetOperation: true), () => !busy);
+        commands = [ (Command)ToggleCommand, (Command)RecoverCommand, (Command)TestOneCommand, (Command)TestAllCommand,
+            (Command)ImportUrlCommand, (Command)RefreshCommand, (Command)AdapterCommand, (Command)DiagnosticsCommand,
+            (Command)ApplySubnetCommand, (Command)ClearSubnetCommand ];
+        foreach (var app in settings.Apps) Apps.Add(new(app, ToggleApp));
+        foreach (var rule in settings.SubnetRules) Rules.Add(new(rule, ToggleRule));
+        if (demo)
+        {
+            nodes = Enumerable.Range(1, 1000).Select(index => new NodeRow(new(index == 2
+                ? "区域 02 · 备用中转节点 · 超长节点名称用于检查窗口缩放时的显示效果 · 节点二"
+                : $"区域 {index:D3} · 演示节点", index % 2 == 0 ? "Shadowsocks" : "VLESS"))).ToArray();
+            foreach (var row in nodes) rows.Add(row.Name, row);
+            settings = settings with { Node = nodes[0].Name };
+            Filter();
+            ShowSelected();
+        }
+        SetAdapters([]);
+        linkOnline = demo || platform.IsOnline(Egress);
+    }
+
+    public ICommand ToggleCommand { get; }
+    public ICommand RecoverCommand { get; }
+    public ICommand TestOneCommand { get; }
+    public ICommand TestAllCommand { get; }
+    public ICommand ImportUrlCommand { get; }
+    public ICommand RefreshCommand { get; }
+    public ICommand AdapterCommand { get; }
+    public ICommand DiagnosticsCommand { get; }
+    public ICommand ApplySubnetCommand { get; }
+    public ICommand ClearSubnetCommand { get; }
+    public ObservableCollection<AppRow> Apps { get; } = [];
+    public ObservableCollection<RuleRow> Rules { get; } = [];
+    public IReadOnlyList<Choice> Engines { get; } =
+    [
+        new(EngineMode.ProxiFyre, "ProxiFyre 透明分流"),
+        new(EngineMode.Launch, "代理启动应用")
+    ];
+    public IReadOnlyList<Choice> Adapters => adapters;
+    public IReadOnlyList<NodeRow> Nodes => nodes;
+    public IReadOnlyList<NodeRow> FilteredNodes => filteredNodes;
+    public NodeRow? SelectedRow => rows.GetValueOrDefault(demo ? settings.Node : session.Selected);
+    public string NodeLabel => SelectedRow?.Name ?? "导入订阅后选择节点";
+    public string CurrentDelay => SelectedRow?.Delay ?? "—";
+    public bool HasNodes => nodes.Length > 0;
+    public bool IsActive => demo ? demoConnected : session.State is SessionState.Connected or SessionState.Blocked;
+    public bool IsBlocked => session.State == SessionState.Blocked;
+    public bool CanConfigure => !closing && !busy && !IsActive;
+    public bool CanEditApps => !closing && !busy && (!IsActive || Mode != EngineMode.Launch);
+    public bool LinkOnline => linkOnline;
+    public string PowerLabel => IsActive ? "断开代理" : "开启代理";
+    public string StateText => demoConnected ? "已连接" : session.State switch
+    {
+        SessionState.Connected => "已连接",
+        SessionState.Blocked => "代理已阻断",
+        SessionState.Faulted => "连接失败",
+        _ => "未连接"
+    };
+    public string EngineMessage => IsBlocked ? LinkOnline ? "请手动恢复代理。" : "固定出口离线，已阻断代理。" :
+        demoConnected ? "演示连接" : session.EngineStatus.Message.Length != 0 ? session.EngineStatus.Message :
+        IsActive ? Engines.First(mode => mode.Key == Mode).Name : "选择节点与应用后开启代理";
+    public string Outlet => Egress.Length == 0 ? "系统默认" : $"{Egress} · {(LinkOnline ? "在线" : "离线")}";
+    public string ConnectionCount => session.Traffic.Count.ToString();
+    public string Upload => FormatBytes(session.Traffic.Upload);
+    public string Download => FormatBytes(session.Traffic.Download);
+    public string MihomoPath => settings.Mihomo;
+    public string ProxiFyrePath => settings.Proxifyre;
+    public string SubscriptionStatus => settings.Subscription is null
+        ? "支持远程 URL、本地 YAML、节点列表与 Base64"
+        : $"{(settings.Subscription.Remote ? "远程订阅" : "本地订阅")} · {(HasNodes ? $"{nodes.Length} 个节点" : "待加载")}";
+    public string Diagnostics { get => diagnostics; private set { diagnostics = value; Changed(); } }
+    public string Status { get => status; private set { if (status != value) { status = value; Changed(); } } }
+    public string SubnetStatus { get => subnetStatus; private set { subnetStatus = value; Changed(); } }
+
+    public int Page
+    {
+        get => page;
+        set
+        {
+            if (page == value || value < 0) return;
+            page = value;
+            Changed();
+            Changed(nameof(DashboardVisible)); Changed(nameof(NodesVisible)); Changed(nameof(AppsVisible));
+            Changed(nameof(SubnetVisible)); Changed(nameof(SettingsVisible));
+        }
+    }
+
+    public bool DashboardVisible => Page == 0;
+    public bool NodesVisible => Page == 1;
+    public bool AppsVisible => Page == 2;
+    public bool SubnetVisible => Page == 3;
+    public bool SettingsVisible => Page == 4;
+
+    public string Search
+    {
+        get => search;
+        set { if (search != value) { search = value; Changed(); Filter(); } }
+    }
+
+    public string Mode { get => settings.Mode; set { if (CanConfigure && value is not null && EngineMode.Known(value) && value != Mode)
+        _ = ReconfigureAsync(settings with { Mode = value }); } }
+    public string Egress { get => settings.Egress; set { if (CanConfigure && value is not null && value != Egress)
+        _ = ReconfigureAsync(settings with { Egress = value }); } }
+
+    public bool AutoRecover { get => settings.AutoRecoverEgress; set => SavePreference(settings with { AutoRecoverEgress = value }); }
+    public bool NotifyDrop { get => settings.NotifyEgressDrop; set => SavePreference(settings with { NotifyEgressDrop = value }); }
+    public bool MinimizeToTray { get => settings.MinimizeToTray; set => SavePreference(settings with { MinimizeToTray = value }); }
+
+    private void SavePreference(Settings next, [CallerMemberName] string? name = null)
+    {
+        try { if (!busy && !closing && next != settings) Persist(next); }
+        catch (Exception error) { Status = Message(error); }
+        Changed(name);
+    }
+
+    internal void SetUrl(string url) { subscriptionUrl = url; foreach (var command in commands) command.Refresh(); }
+
+    internal Task InitializeAsync() => RunAsync(async token =>
+    {
+        await RefreshDiagnosticsAsync(token);
+        try { await RefreshAdaptersAsync(token); }
+        catch (PathDialException error) { Status = error.Message; }
+        if (!demo && settings.Subscription is not null && settings.Mihomo.Length > 0 && LinkOnline)
+            await LoadAsync(settings.Subscription, token);
+    });
+
+    internal Task ImportAsync(Subscription source) => RunAsync(cancellation => LoadAsync(source, cancellation));
+
+    private async Task LoadAsync(Subscription source, CancellationToken cancellation)
+    {
+        if (demo) return;
+        Status = "正在验证订阅…";
+        var requested = settings with { Subscription = source };
+        await Task.Run(() => session.LoadAsync(requested, cancellation), cancellation);
+        Persist(requested with { Node = session.Selected });
+        subscriptionUrl = "";
+        Status = $"已加载 {session.Nodes.Count} 个节点。";
+    }
+
+    internal Task SetExecutableAsync(string path, bool mihomo) => ReconfigureAsync(mihomo
+        ? settings with { Mihomo = path } : settings with { Proxifyre = path });
+
+    private Task ReconfigureAsync(Settings updated) => RunAsync(async token =>
+    {
+        var modeChanged = Mode != updated.Mode;
+        Persist(updated);
+        if (modeChanged) await RefreshDiagnosticsAsync(token);
+        linkOnline = demo || await Task.Run(() => platform.IsOnline(Egress), token);
+        await session.ResetAsync(token);
+        if (!demo && settings.Subscription is not null && settings.Mihomo.Length > 0 && LinkOnline)
+            await LoadAsync(settings.Subscription, token);
+    });
+
+    private async Task ToggleAsync(CancellationToken cancellation)
+    {
+        if (demo) { demoConnected = !demoConnected; return; }
+        if (IsActive)
+        {
+            Status = "正在断开代理…";
+            await Task.Run(() => session.StopAsync(cancellation), cancellation);
+            Status = "代理已断开。";
+        }
+        else
+        {
+            Status = "正在开启代理…";
+            await Task.Run(() => session.StartAsync(settings, cancellation), cancellation);
+            Persist(settings with { Node = session.Selected });
+            Status = "代理已开启。";
+        }
+    }
+
+    internal Task ChooseNodeAsync(NodeRow row) => RunAsync(async cancellation =>
+    {
+        if (!demo) await session.SelectAsync(row.Name, cancellation);
+        Persist(settings with { Node = row.Name });
+        Status = $"已选择 {row.Name}";
+    });
+
+    internal void ScheduleLatency(IEnumerable<NodeRow> visible, bool enabled)
+    {
+        var viewport = visible.ToArray();
+        var current = DashboardVisible || viewport.Contains(SelectedRow) ? SelectedRow?.Node : null;
+        scheduler.Schedule(current, viewport.Select(row => row.Node),
+            enabled && !closing && !busy && !IsBlocked && LinkOnline && (DashboardVisible || NodesVisible));
+    }
+
+    private async Task TestAsync(bool all)
+    {
+        testing = true;
+        RefreshState();
+        try
+        {
+            if (all) await scheduler.TestAllAsync(nodes.Select(row => row.Node).ToArray());
+            else if (SelectedRow is { } selected) await scheduler.TestAsync(selected.Node);
+        }
+        finally { testing = false; RefreshState(); }
+    }
+
+    private static async Task<int?> DemoProbeAsync(Node node, CancellationToken cancellation)
+    {
+        await Task.Delay(175, cancellation);
+        var seed = (int)((uint)node.Name.GetHashCode(StringComparison.Ordinal) % 600);
+        return seed % 11 == 0 ? null : 21 + seed % 425;
+    }
+
+    private void OnLatency(string name, LatencyReading reading)
+    {
+        _ = dispatcher.InvokeAsync(() =>
+        {
+            if (closing || scheduler.Get(name) != reading || !rows.TryGetValue(name, out var row)) return;
+            row.Delay = reading.Milliseconds is int delay ? $"{delay} ms" : "超时";
+            if (row == SelectedRow) Changed(nameof(CurrentDelay));
+        });
+    }
+
+    internal void Poll()
+    {
+        if (closing || busy || ticking) return;
+        tickTask = PollAsync();
+    }
+
+    private async Task PollAsync()
+    {
+        ticking = true;
+        try
+        {
+            var previous = IsBlocked;
+            linkOnline = demo || await Task.Run(() => platform.IsOnline(Egress));
+            if (!demo && IsActive)
+                await Task.Run(() => session.TickAsync(settings, lifetime.Token), lifetime.Token);
+            if (!previous && IsBlocked)
+            {
+                Status = "固定出口或内核异常，代理已阻断。";
+                if (NotifyDrop) TrayNotice?.Invoke("代理已阻断", Status);
+            }
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        { if (!closing) Status = Message(error); }
+        catch (OperationCanceledException) { }
+        finally { ticking = false; if (!closing) RefreshState(); }
+    }
+
+    private Task RunAsync(Func<CancellationToken, Task> operation, bool subnetOperation = false)
+    {
+        if (busy || closing) return Task.CompletedTask;
+        busy = true;
+        RefreshState();
+        pending = RunOperationAsync(operation, subnetOperation);
+        return pending;
+    }
+
+    private async Task RunOperationAsync(Func<CancellationToken, Task> operation, bool subnetOperation)
+    {
+        try
+        {
+            if (tickTask is not null) await tickTask;
+            await operation(lifetime.Token);
+        }
+        catch (OperationCanceledException) when (closing) { }
+        catch (Exception error)
+        {
+            Status = Message(error);
+            if (subnetOperation) SubnetStatus = Status;
+        }
+        finally
+        {
+            busy = false;
+            UpdateNodes();
+            RefreshState();
+        }
+    }
+
+    private static string Message(Exception error) => error switch
+    {
+        PathDialException => error.Message,
+        UnauthorizedAccessException => "Windows 拒绝访问所需文件或网络资源。",
+        IOException => "无法读取或写入所需文件，请检查占用和权限。",
+        _ => $"操作失败（{error.GetType().Name}，0x{error.HResult:X8}）。"
+    };
+
+    private async Task RefreshAdaptersAsync(CancellationToken cancellation)
+    {
+        var values = demo ? new[] { new Adapter("WLAN", 1, true), new Adapter("以太网", 2, true) } :
+            await WindowsPlatform.PhysicalAdaptersAsync(cancellation);
+        SetAdapters(values);
+    }
+
+    private void SetAdapters(IEnumerable<Adapter> values)
+    {
+        var list = new List<Choice> { new("", "系统默认") };
+        list.AddRange(values.Select(adapter => new Choice(adapter.Name, adapter.Name + (adapter.Online ? "" : " · 离线"))));
+        if (Egress.Length > 0 && list.All(item => item.Key != Egress)) list.Add(new(Egress, Egress + " · 离线"));
+        adapters = list;
+        Changed(nameof(Adapters));
+        Changed(nameof(Egress));
+    }
+
+    private async Task RefreshDiagnosticsAsync(CancellationToken cancellation) =>
+        Diagnostics = demo ? "演示模式无需驱动。" :
+            await Task.Run(() => WindowsPlatform.Diagnostics(Mode), cancellation);
+
+    internal Task SaveAppAsync(AppRow? edit, AppProfile? profile) => RunAsync(async cancellation =>
+    {
+        var next = settings.Apps.Where(app => edit is null ||
+            !string.Equals(app.Path, edit.Path, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (profile is not null && next.Any(app => string.Equals(app.Path, profile.Path, StringComparison.OrdinalIgnoreCase)))
+            throw new PathDialException("该应用已在列表中。");
+        if (profile is not null) next.Add(profile);
+        var updated = settings with { Apps = next };
+        if (!demo && IsActive) await Task.Run(() => session.UpdateAppsAsync(updated, cancellation), cancellation);
+        try { Persist(updated); }
+        catch
+        {
+            if (!demo && IsActive) await session.UpdateAppsAsync(settings, CancellationToken.None);
+            throw;
+        }
+        if (edit is not null && profile is not null) edit.Set(profile);
+        else if (edit is not null) Apps.Remove(edit);
+        else if (profile is not null) Apps.Add(new(profile, ToggleApp));
+        Status = "应用选择已更新。";
+    });
+
+    private void ToggleApp(AppRow row, bool chosen)
+    {
+        _ = ToggleAsync();
+        async Task ToggleAsync()
+        {
+            await SaveAppAsync(row, row.App with { Selected = chosen });
+            row.Set(row.App);
+        }
+    }
+
+    internal Task SaveRuleAsync(RuleRow? edit, SubnetRule? rule) => RunAsync(_ =>
+    {
+        var next = settings.SubnetRules.Where(item => edit is null || item.Id != edit.Rule.Id).ToList();
+        if (rule is not null)
+        {
+            if (string.IsNullOrWhiteSpace(rule.Interface)) throw new PathDialException("请选择网卡。");
+            rule = rule with { Subnet = SubnetRule.Normalize(rule.Subnet) };
+            next.Add(rule);
+        }
+        Persist(settings with { SubnetRules = next });
+        if (edit is not null && rule is not null) edit.Set(rule);
+        else if (edit is not null) Rules.Remove(edit);
+        else if (rule is not null) Rules.Add(new(rule, ToggleRule));
+        SubnetStatus = "规则有改动。点击「应用规则」使它们生效。";
+        return Task.CompletedTask;
+    }, subnetOperation: true);
+
+    private void ToggleRule(RuleRow row, bool chosen)
+    {
+        _ = ToggleAsync();
+        async Task ToggleAsync()
+        {
+            await SaveRuleAsync(row, row.Rule with { Enabled = chosen });
+            row.Set(row.Rule);
+        }
+    }
+
+    private void Persist(Settings value)
+    {
+        if (!demo) store.Save(value);
+        settings = value;
+    }
+
+    private void UpdateNodes()
+    {
+        if (demo || displayedGeneration == session.Generation) return;
+        displayedGeneration = session.Generation;
+        scheduler.Reset();
+        rows.Clear();
+        nodes = session.Nodes.Select(node => new NodeRow(node)).ToArray();
+        foreach (var row in nodes) rows.Add(row.Name, row);
+        Changed(nameof(Nodes));
+        Filter();
+    }
+
+    private void Filter()
+    {
+        var term = search.Trim();
+        filteredNodes = term.Length == 0 ? nodes : nodes.Where(row => row.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            row.Protocol.Contains(term, StringComparison.OrdinalIgnoreCase)).ToArray();
+        Changed(nameof(FilteredNodes));
+    }
+
+    private void ShowSelected()
+    {
+        var selected = SelectedRow;
+        if (selected == visualSelection) return;
+        if (visualSelection is not null) visualSelection.Selected = false;
+        visualSelection = selected;
+        if (selected is not null) selected.Selected = true;
+        Changed(nameof(SelectedRow)); Changed(nameof(NodeLabel)); Changed(nameof(CurrentDelay));
+    }
+
+    private void RefreshState()
+    {
+        foreach (var property in new[] { nameof(CanConfigure), nameof(CanEditApps), nameof(PowerLabel), nameof(IsBlocked),
+            nameof(IsActive), nameof(StateText), nameof(EngineMessage), nameof(Outlet), nameof(Mode), nameof(Egress),
+            nameof(HasNodes), nameof(SubscriptionStatus), nameof(MihomoPath), nameof(ProxiFyrePath),
+            nameof(ConnectionCount), nameof(Upload), nameof(Download), nameof(AutoRecover), nameof(NotifyDrop),
+            nameof(MinimizeToTray) }) Changed(property);
+        ShowSelected();
+        foreach (var row in Apps)
+        {
+            var count = session.EngineStatus.Counts.GetValueOrDefault(row.Path);
+            row.Status = !row.Chosen ? "未选中" : IsBlocked ? "已阻断" : !IsActive ? "未接管" :
+                count == 0 ? "待命 · 0 个进程" : $"已接管 · {count} 个进程";
+        }
+        foreach (var command in commands) command.Refresh();
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024d:N1} KiB";
+        if (bytes < 1024 * 1024 * 1024) return $"{bytes / (1024d * 1024):N1} MiB";
+        return $"{bytes / (1024d * 1024 * 1024):N1} GiB";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (closing) return;
+        closing = true;
+        await lifetime.CancelAsync();
+        scheduler.Dispose();
+        if (pending is not null) await pending;
+        if (tickTask is not null) await tickTask;
+        try { await session.DisposeAsync(); }
+        finally { await subnets.DisposeAsync(); lifetime.Dispose(); }
+    }
+}

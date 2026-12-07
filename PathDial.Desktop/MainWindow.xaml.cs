@@ -1,0 +1,380 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using PathDial.Core;
+using PathDial.Windows;
+using FluentWindow = Wpf.Ui.Controls.FluentWindow;
+using Forms = System.Windows.Forms;
+
+namespace PathDial.Desktop;
+
+public partial class MainWindow : FluentWindow
+{
+    private const double PopupRowHeight = 42;
+    private readonly ViewModel model;
+    private readonly DispatcherTimer refresh;
+    private readonly Forms.NotifyIcon tray;
+    private readonly Forms.ContextMenuStrip trayMenu;
+    private readonly System.Drawing.Icon? trayIcon;
+    private int pollCounter;
+    private bool deliberateExit;
+    private bool canClose;
+    private bool returnFocus;
+
+    internal MainWindow(ViewModel model, bool demo)
+    {
+        this.model = model;
+        InitializeComponent();
+        DataContext = model;
+        NodePopup.DataContext = model;
+        NodePopup.CustomPopupPlacementCallback = PositionPopup;
+        trayMenu = new Forms.ContextMenuStrip();
+        trayMenu.Items.Add("打开 PathDial", null, (_, _) => Dispatcher.Invoke(ShowWindow));
+        trayMenu.Items.Add("开启或断开代理", null, (_, _) => Dispatcher.Invoke(() =>
+        { if (model.ToggleCommand.CanExecute(null)) model.ToggleCommand.Execute(null); }));
+        trayMenu.Items.Add("恢复代理", null, (_, _) => Dispatcher.Invoke(() =>
+        { if (model.RecoverCommand.CanExecute(null)) model.RecoverCommand.Execute(null); }));
+        trayMenu.Items.Add("退出 PathDial", null, async (_, _) => await ExitAsync());
+        trayIcon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        tray = new Forms.NotifyIcon
+        {
+            Icon = trayIcon ?? System.Drawing.SystemIcons.Application,
+            Text = demo ? "PathDial · 演示" : "PathDial · 按应用分流",
+            ContextMenuStrip = trayMenu, Visible = true
+        };
+        tray.DoubleClick += (_, _) => Dispatcher.Invoke(ShowWindow);
+        model.TrayNotice += (title, message) =>
+        {
+            tray.BalloonTipTitle = title; tray.BalloonTipText = message;
+            tray.BalloonTipIcon = Forms.ToolTipIcon.Warning; tray.ShowBalloonTip(3000);
+        };
+        refresh = new DispatcherTimer(TimeSpan.FromMilliseconds(300), DispatcherPriority.Background, (_, _) =>
+        {
+            if (++pollCounter % 3 == 0) model.Poll();
+            UpdateViewport();
+        }, Dispatcher);
+        Loaded += async (_, _) =>
+        {
+            await model.InitializeAsync();
+            if (!deliberateExit)
+            {
+                refresh.Start();
+                UpdateViewport();
+            }
+        };
+        Closing += OnClosing;
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Minimized)
+            {
+                NodePopup.IsOpen = false;
+                if (model.MinimizeToTray) Hide();
+            }
+            UpdateViewport();
+        };
+        LocationChanged += (_, _) => NodePopup.IsOpen = false;
+        SizeChanged += (_, _) => NodePopup.IsOpen = false;
+        model.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ViewModel.Page)) NodePopup.IsOpen = false;
+            if (args.PropertyName is nameof(ViewModel.Page) or nameof(ViewModel.FilteredNodes))
+                _ = Dispatcher.InvokeAsync(UpdateViewport, DispatcherPriority.Loaded);
+        };
+    }
+
+    private void ShowWindow()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        UpdateViewport();
+    }
+
+    private void OnClosing(object? sender, CancelEventArgs args)
+    {
+        if (canClose) return;
+        args.Cancel = true;
+        if (deliberateExit) return;
+        if (model.MinimizeToTray)
+        {
+            NodePopup.IsOpen = false;
+            Hide();
+        }
+        else _ = ExitAsync();
+    }
+
+    private async Task ExitAsync()
+    {
+        if (deliberateExit) return;
+        deliberateExit = true;
+        refresh.Stop();
+        NodePopup.IsOpen = false;
+        try { await model.DisposeAsync(); }
+        catch (Exception error)
+        {
+            System.Windows.MessageBox.Show(this, error is PathDialException ? error.Message :
+                "释放接管资源时发生 Windows 错误。", "PathDial", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            tray.Visible = false;
+            tray.Dispose();
+            trayMenu.Dispose();
+            trayIcon?.Dispose();
+            canClose = true;
+            Close();
+            Application.Current.Shutdown();
+        }
+    }
+
+    private async void OnElevate(object sender, RoutedEventArgs args)
+    {
+        if (WindowsPlatform.Administrator)
+        {
+            System.Windows.MessageBox.Show(this, "当前已使用管理员权限运行。", "PathDial");
+            return;
+        }
+        try
+        {
+            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
+            start.ArgumentList.Add("--after-elevation");
+            using var process = Process.Start(start);
+            if (process is not null) await ExitAsync();
+        }
+        catch (Win32Exception)
+        { System.Windows.MessageBox.Show(this, "管理员启动未完成。", "PathDial"); }
+    }
+
+    private void OnUrlChanged(object sender, RoutedEventArgs args)
+    {
+        if (sender is PasswordBox box) model.SetUrl(box.Password);
+    }
+
+    private async void OnBrowseSubscription(object sender, RoutedEventArgs args)
+    {
+        var selected = Browse("导入本地订阅", "订阅文件|*.yaml;*.yml;*.txt;*.conf|所有文件|*.*");
+        if (selected is not null) await model.ImportAsync(new(selected, false));
+    }
+
+    private async void OnBrowseMihomo(object sender, RoutedEventArgs args)
+    {
+        var selected = Browse("选择 Mihomo 内核", "可执行程序|*.exe");
+        if (selected is not null) await model.SetExecutableAsync(selected, true);
+    }
+
+    private async void OnBrowseProxiFyre(object sender, RoutedEventArgs args)
+    {
+        var selected = Browse("选择 ProxiFyre", "可执行程序|*.exe");
+        if (selected is not null) await model.SetExecutableAsync(selected, false);
+    }
+
+    private async void OnBrowseApp(object sender, RoutedEventArgs args)
+    {
+        var selected = Browse("选择代理应用", "可执行程序|*.exe");
+        if (selected is not null)
+            await model.SaveAppAsync(null, new(Path.GetFileNameWithoutExtension(selected), selected));
+    }
+
+    private async void OnRunningApp(object sender, RoutedEventArgs args)
+    {
+        var apps = await Task.Run(ProcessCatalog.Apps);
+        if (deliberateExit) return;
+        var selected = Editors.ChooseRunning(this, apps);
+        if (selected is not null) await model.SaveAppAsync(null, new(selected.Name, selected.Path));
+    }
+
+    private async void OnEditApp(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { Tag: AppRow row } && Editors.EditApp(this, row.App) is { } app)
+            await model.SaveAppAsync(row, app);
+    }
+
+    private async void OnRemoveApp(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { Tag: AppRow row }) await model.SaveAppAsync(row, null);
+    }
+
+    private async void OnAddRule(object sender, RoutedEventArgs args)
+    {
+        if (Editors.EditRule(this, null, model.Adapters) is { } rule)
+            await model.SaveRuleAsync(null, rule);
+    }
+
+    private async void OnEditRule(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { Tag: RuleRow row } && Editors.EditRule(this, row.Rule, model.Adapters) is { } rule)
+            await model.SaveRuleAsync(row, rule);
+    }
+
+    private async void OnRemoveRule(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { Tag: RuleRow row }) await model.SaveRuleAsync(row, null);
+    }
+
+    private string? Browse(string title, string filter)
+    {
+        var dialog = new OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true };
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+
+    private void OnComboWheel(object sender, MouseWheelEventArgs args)
+    {
+        if (sender is not ComboBox { IsDropDownOpen: false } combo) return;
+        args.Handled = true;
+        if (combo.Parent is UIElement parent)
+            parent.RaiseEvent(new MouseWheelEventArgs(args.MouseDevice, args.Timestamp, args.Delta)
+            { RoutedEvent = MouseWheelEvent, Source = combo });
+    }
+
+    private void OnDropdown(object sender, RoutedEventArgs args)
+    {
+        if (!NodePopup.IsOpen) OpenDropdown();
+        else NodePopup.IsOpen = false;
+    }
+
+    private void OpenDropdown()
+    {
+        if (!model.HasNodes) return;
+        var placement = GetPlacement();
+        if (placement.Height < PopupRowHeight || placement.Width < 120) return;
+        PopupFrame.Width = placement.Width;
+        PopupFrame.Height = placement.Height;
+        NodeButton.IsChecked = true;
+        NodePopup.IsOpen = true;
+    }
+
+    private (double Width, double Height, double X, bool Above) GetPlacement()
+    {
+        var anchor = NodeButton.PointToScreen(new Point(0, 0));
+        var center = NodeButton.PointToScreen(new Point(NodeButton.ActualWidth / 2, NodeButton.ActualHeight / 2));
+        var buttonBottom = NodeButton.PointToScreen(new Point(0, NodeButton.ActualHeight)).Y;
+        var contentStart = ContentArea.PointToScreen(new Point(0, 0));
+        var contentEnd = ContentArea.PointToScreen(new Point(ContentArea.ActualWidth, ContentArea.ActualHeight));
+        var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)center.X, (int)center.Y)).WorkingArea;
+        var dpi = VisualTreeHelper.GetDpi(NodeButton);
+        var left = Math.Max(contentStart.X, screen.Left);
+        var right = Math.Min(contentEnd.X, screen.Right);
+        var width = Math.Min(NodeButton.ActualWidth, Math.Max(0, right - left) / dpi.DpiScaleX);
+        var x = right > left ? (Math.Clamp(anchor.X, left, Math.Max(left, right - width * dpi.DpiScaleX)) - anchor.X) /
+            dpi.DpiScaleX : 0;
+        var above = (anchor.Y - Math.Max(contentStart.Y, screen.Top)) / dpi.DpiScaleY - 4;
+        var below = (Math.Min(contentEnd.Y, screen.Bottom) - buttonBottom) / dpi.DpiScaleY - 4;
+        var wanted = Math.Min(8, model.Nodes.Count) * PopupRowHeight + 10;
+        var up = below < wanted && above > below;
+        var room = up ? above : below;
+        var fit = Math.Floor(Math.Max(0, room - 10) / PopupRowHeight) * PopupRowHeight + 10;
+        return (width, Math.Max(0, Math.Min(wanted, Math.Min(room, fit))), x, up);
+    }
+
+    private CustomPopupPlacement[] PositionPopup(Size popup, Size target, Point offset)
+    {
+        var placement = GetPlacement();
+        return [new(new Point(offset.X + placement.X, offset.Y + (placement.Above ? -popup.Height - 4 : target.Height + 4)),
+            PopupPrimaryAxis.Horizontal)];
+    }
+
+    private void OnDropdownOpened(object? sender, EventArgs args)
+    {
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            DropdownNodes.SelectedItem = model.SelectedRow;
+            if (model.SelectedRow is { } selected)
+            {
+                DropdownNodes.ScrollIntoView(selected);
+                DropdownNodes.UpdateLayout();
+                if (DropdownNodes.ItemContainerGenerator.ContainerFromItem(selected) is ListBoxItem container)
+                    container.Focus();
+            }
+            if (!DropdownNodes.IsKeyboardFocusWithin) DropdownNodes.Focus();
+            UpdateViewport();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void OnDropdownClosed(object? sender, EventArgs args)
+    {
+        NodeButton.IsChecked = false;
+        if (returnFocus) NodeButton.Focus();
+        returnFocus = false;
+        UpdateViewport();
+    }
+
+    private void OnNodeButtonKey(object sender, System.Windows.Input.KeyEventArgs args)
+    {
+        if (args.Key is not (Key.Down or Key.Up or Key.F4)) return;
+        args.Handled = true;
+        OpenDropdown();
+    }
+
+    private async void OnDropdownKey(object sender, System.Windows.Input.KeyEventArgs args)
+    {
+        if (args.Key is not (Key.Escape or Key.Enter or Key.Tab)) return;
+        if (args.Key != Key.Tab) args.Handled = true;
+        var selected = DropdownNodes.SelectedItem as NodeRow;
+        returnFocus = true;
+        NodePopup.IsOpen = false;
+        if (args.Key == Key.Enter && selected is not null) await model.ChooseNodeAsync(selected);
+    }
+
+    private async void OnNodeListKey(object sender, System.Windows.Input.KeyEventArgs args)
+    {
+        if (args.Key == Key.Enter && NodeList.SelectedItem is NodeRow row)
+        {
+            args.Handled = true;
+            await model.ChooseNodeAsync(row);
+        }
+    }
+
+    private async void OnNodeClick(object sender, MouseButtonEventArgs args)
+    {
+        if (sender is not ListBox list || args.OriginalSource is not DependencyObject source ||
+            ItemsControl.ContainerFromElement(list, source) is not ListBoxItem { DataContext: NodeRow row }) return;
+        if (list == DropdownNodes)
+        {
+            returnFocus = true;
+            NodePopup.IsOpen = false;
+        }
+        await model.ChooseNodeAsync(row);
+    }
+
+    private void OnNodeScroll(object sender, ScrollChangedEventArgs args) =>
+        _ = Dispatcher.InvokeAsync(UpdateViewport, DispatcherPriority.Background);
+
+    private void UpdateViewport()
+    {
+        if (deliberateExit || !IsLoaded) return;
+        var visible = IsVisible && WindowState != WindowState.Minimized;
+        var list = model.NodesVisible ? NodeList : NodePopup.IsOpen ? DropdownNodes : null;
+        model.ScheduleLatency(list is null || !visible ? [] : VisibleRows(list), visible);
+    }
+
+    private static IEnumerable<NodeRow> VisibleRows(ListBox list)
+    {
+        var presenter = Descendants<ScrollContentPresenter>(list).FirstOrDefault();
+        if (presenter is null || !presenter.IsVisible) yield break;
+        var viewport = new Rect(0, 0, presenter.ActualWidth, presenter.ActualHeight);
+        foreach (var container in Descendants<ListBoxItem>(presenter))
+        {
+            if (!container.IsVisible || container.DataContext is not NodeRow row) continue;
+            var bounds = container.TransformToAncestor(presenter).TransformBounds(new Rect(container.RenderSize));
+            if (bounds.IntersectsWith(viewport) && bounds.Bottom > 0 && bounds.Top < viewport.Bottom)
+                yield return row;
+        }
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is T match) yield return match;
+            foreach (var descendant in Descendants<T>(child)) yield return descendant;
+        }
+    }
+}

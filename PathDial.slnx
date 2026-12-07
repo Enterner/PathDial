@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="PathDial.Core/PathDial.Core.csproj" />
+  <Project Path="PathDial.Windows/PathDial.Windows.csproj" />
+  <Project Path="PathDial.Desktop/PathDial.Desktop.csproj" />
+  <Project Path="PathDial.Tests/PathDial.Tests.csproj" />
+</Solution>

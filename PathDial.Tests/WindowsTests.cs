@@ -1,0 +1,177 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using PathDial.Core;
+using PathDial.Windows;
+
+namespace PathDial.Tests;
+
+public sealed class WindowsTests : IDisposable
+{
+    private readonly string root = Directory.CreateTempSubdirectory("pathdial-tests-").FullName;
+
+    [Fact]
+    public void ImportsLegacyDpapiOnceAndKeepsOldFileUntouched()
+    {
+        var oldDir = Directory.CreateDirectory(Path.Combine(root, "VPNPlusPlus")).FullName;
+        var oldPath = Path.Combine(oldDir, "settings.json");
+        const string url = "https://example.invalid/subscription?token=fixture";
+        var dpapi = ProtectedData.Protect(Encoding.UTF8.GetBytes(url), null, DataProtectionScope.CurrentUser);
+        var text = JsonSerializer.Serialize(new
+        {
+            subscription = new { remote = true }, subscription_dpapi = Convert.ToBase64String(dpapi),
+            node = "测试节点", mode = "wfp", egress = "TEST", minimize_to_tray = false,
+            apps = new[] { new { name = "app", path = @"C:\tests\app.exe", selected = false, match_folder = true } },
+            subnet_rules = new[] { new { id = "s", subnet = "10.2.3.4/16", @interface = "TEST", enabled = true } }
+        });
+        File.WriteAllText(oldPath, text);
+        var store = new SettingsStore(root);
+        var result = store.Load(true);
+        Assert.True(result.Imported);
+        Assert.False(result.SubscriptionNeedsEntry);
+        Assert.Equal(new Subscription(url, true), result.Settings.Subscription);
+        Assert.Equal(EngineMode.ProxiFyre, result.Settings.Mode);
+        Assert.Equal("10.2.0.0/16", Assert.Single(result.Settings.SubnetRules).Subnet);
+        Assert.True(Assert.Single(result.Settings.Apps).MatchFolder);
+        Assert.False(Assert.Single(result.Settings.Apps).Selected);
+        Assert.DoesNotContain("token=fixture", File.ReadAllText(store.CurrentFile));
+        Assert.Equal(text, File.ReadAllText(oldPath));
+        File.WriteAllText(oldPath, "{}");
+        Assert.False(store.Load(true).Imported);
+        Assert.Equal(new Subscription(url, true), store.Load(true).Settings.Subscription);
+    }
+
+    [Fact]
+    public void LoadsPriorPathDialWfpSettingsWithDefaultEngine()
+    {
+        var store = new SettingsStore(root);
+        Directory.CreateDirectory(Path.GetDirectoryName(store.CurrentFile)!);
+        File.WriteAllText(store.CurrentFile, """{"mode":"wfp","node":"saved"}""");
+
+        var result = store.Load(false);
+
+        Assert.False(result.Imported);
+        Assert.Equal(EngineMode.ProxiFyre, result.Settings.Mode);
+        Assert.Equal("saved", result.Settings.Node);
+    }
+
+    [Fact]
+    public void BadDpapiPreservesOtherSettingsAndPreferredFile()
+    {
+        var legacy = Directory.CreateDirectory(Path.Combine(root, "VPNPlusPlus")).FullName;
+        File.WriteAllText(Path.Combine(legacy, "app-settings.json"),
+            """{"subscription":{"remote":true},"subscription_dpapi":"!","node":"saved","notify_egress_drop":false}""");
+        File.WriteAllText(Path.Combine(legacy, "settings.json"), """{"node":"fallback"}""");
+        var result = new SettingsStore(root).Load(true);
+        Assert.True(result.SubscriptionNeedsEntry);
+        Assert.Null(result.Settings.Subscription);
+        Assert.Equal("saved", result.Settings.Node);
+        Assert.False(result.Settings.NotifyEgressDrop);
+    }
+
+    [Fact]
+    public void ProxiFyreRecoveryRestoresOnlyOwnedContent()
+    {
+        var target = Path.Combine(root, "app-config.json");
+        File.WriteAllText(target, "original");
+        var first = new ProxiFyreConfig(root);
+        first.Apply("session-one"u8.ToArray());
+        first.Apply("session-two"u8.ToArray());
+        var recovery = new ProxiFyreConfig(root);
+        Assert.Equal("original", File.ReadAllText(target));
+        recovery.Apply("session-three"u8.ToArray());
+        File.WriteAllText(target, "external");
+        recovery.Restore();
+        Assert.Equal("external", File.ReadAllText(target));
+    }
+
+    [Theory]
+    [InlineData("192.168.4.7/24", "192.168.4.0/24")]
+    [InlineData("2001:db8:5f::13/48", "2001:db8:5f::/48")]
+    [InlineData("::1", "::1/128")]
+    public void NormalizesCidr(string input, string result) => Assert.Equal(result, SubnetRule.Normalize(input));
+
+    [Fact]
+    public async Task ParsesFileProvidersAndPinsOverrides()
+    {
+        File.WriteAllText(Path.Combine(root, "provider.yaml"), "proxies: []");
+        var output = Directory.CreateDirectory(Path.Combine(root, "output")).FullName;
+        var yaml = """
+            proxies:
+              - {name: direct-remote, type: socks5, server: 127.0.0.1, port: 9090}
+            proxy-providers:
+              folder:
+                type: file
+                path: provider.yaml
+                override: {mptcp: true, override-expr: {interface-name: unbound}}
+            """;
+        var parsed = await Subscriptions.ParseAsync(Encoding.UTF8.GetBytes(yaml), output, root, "test", default);
+        Assert.Equal("test", Assert.Single(parsed.Proxies)["interface-name"]);
+        var provider = Assert.IsType<Dictionary<object, object>>(parsed.Providers["folder"]);
+        var overrides = Assert.IsType<Dictionary<object, object>>(provider["override"]);
+        Assert.Equal(false, overrides["mptcp"]);
+        Assert.Equal("test", overrides["interface-name"]);
+        Assert.False(overrides.ContainsKey("override-expr"));
+        Assert.True(File.Exists(Path.Combine(output, "provider-0.yaml")));
+    }
+
+    [Fact]
+    public async Task LaunchJobReclaimsItsProcessTree()
+    {
+        var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        using var job = new WindowsJob();
+        using var child = job.Start(cmd, $"\"{cmd}\" /d /c ping -n 30 127.0.0.1 >nul", root, null, 0x08000000);
+        Assert.True(job.Contains(child.Id));
+        Assert.True(job.Active > 0);
+        await job.StopAsync();
+        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportsNodeListsThroughAnIsolatedFileProvider(bool base64)
+    {
+        const string links = "ss://fixture-one\nss://fixture-two";
+        var text = base64 ? Convert.ToBase64String(Encoding.UTF8.GetBytes(links)) : links;
+        var parsed = await Subscriptions.ParseAsync(Encoding.UTF8.GetBytes(text), root, null, "test", default);
+        Assert.Empty(parsed.Proxies);
+        Assert.True(parsed.Providers.ContainsKey("subscription"));
+        Assert.Equal(text, File.ReadAllText(Path.Combine(root, "subscription.txt")));
+    }
+
+    [Fact]
+    public void RunningProcessCatalogReturnsFullPaths()
+    {
+        var entry = Assert.Single(ProcessCatalog.Snapshot(), process => process.Id == Environment.ProcessId);
+        Assert.Equal(Environment.ProcessPath, entry.Path, ignoreCase: true);
+        Assert.True(entry.Parent > 0);
+    }
+
+    [Fact]
+    public void SubnetInteropMatchesWindowsX64Layout()
+    {
+        var native = typeof(SubnetFilters);
+        var sizes = new Dictionary<string, int> { ["Session"] = 72, ["SubLayer"] = 72, ["Condition"] = 40, ["Filter"] = 200 };
+        foreach (var (name, size) in sizes)
+        {
+            var type = native.GetNestedType(name, System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(type);
+            Assert.Equal(size, System.Runtime.InteropServices.Marshal.SizeOf(type));
+        }
+    }
+
+    [Fact]
+    public void DriverDiagnosticsFollowSelectedEngine()
+    {
+        var launch = WindowsPlatform.Diagnostics(EngineMode.Launch);
+        Assert.Contains("无需驱动", launch);
+        Assert.DoesNotContain("WinpkFilter", launch);
+        Assert.DoesNotContain("WFP", launch);
+        var proxifyre = WindowsPlatform.Diagnostics(EngineMode.ProxiFyre);
+        Assert.Contains("WinpkFilter", proxifyre);
+        Assert.DoesNotContain("WFP", proxifyre);
+    }
+
+    public void Dispose() => Directory.Delete(root, true);
+}

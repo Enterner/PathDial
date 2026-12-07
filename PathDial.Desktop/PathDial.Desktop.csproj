@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>PathDial</AssemblyName>
+    <Product>PathDial</Product>
+    <Version>0.1.0</Version>
+    <ApplicationIcon Condition="Exists('PathDial.ico')">PathDial.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PathDial.Windows/PathDial.Windows.csproj" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+    <Using Include="System.IO" />
+  </ItemGroup>
+</Project>

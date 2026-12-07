@@ -1,0 +1,32 @@
+{
+  "mihomo": {
+    "file": "mihomo-windows-amd64-v1-v1.19.34.zip",
+    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-windows-amd64-v1-v1.19.34.zip",
+    "sha256": "703E325BFEEE582F874B06D054EAAE55AB7C194645D1835411685AAFA85DA5EA"
+  },
+  "proxifyre": {
+    "file": "ProxiFyre-2.8.0-win-x64-setup.exe",
+    "url": "https://github.com/wiresock/proxifyre/releases/download/v2.8.0/ProxiFyre-2.8.0-win-x64-setup.exe",
+    "sha256": "0B0BEA0CDCA50EC8A697FCC82599926F2BA310CF932E636890CD7EC09EDB5CF0"
+  },
+  "sources": [
+    {
+      "file": "mihomo-v1.19.34-source.tar.gz",
+      "url": "https://codeload.github.com/MetaCubeX/mihomo/tar.gz/0455d0d28c4526937380505153e65a843d8612e8",
+      "sha256": "DB0CC4145FE4024E9C2386BD4768BF23A69C8789610D56D7243819E2F77C0CFE",
+      "license": "Mihomo-GPL-3.0.txt"
+    },
+    {
+      "file": "proxifyre-v2.8.0-source.tar.gz",
+      "url": "https://codeload.github.com/wiresock/proxifyre/tar.gz/4b36e3a49c218a7010df5c573f7c139f98552731",
+      "sha256": "8F966594093F605A16135E4B99371316A27865974933D7846022C339F9C0DAB8",
+      "license": "ProxiFyre-AGPL-3.0.txt"
+    },
+    {
+      "file": "ndisapi-fc03ee7-source.tar.gz",
+      "url": "https://codeload.github.com/wiresock/ndisapi/tar.gz/fc03ee7b42775cf3b109edd71d291fde0577c8ae",
+      "sha256": "7FBD9521A8F7DCD6DF67F68232E0E1B67DD06FD4746213CE04E0CCEA9B84B0C1",
+      "license": "NDISAPI-LICENSE.txt"
+    }
+  ]
+}

@@ -1,0 +1,177 @@
+namespace PathDial.Core;
+
+public sealed record LatencyReading(int? Milliseconds, DateTimeOffset CheckedAt);
+
+public sealed class LatencyScheduler(
+    Func<Node, CancellationToken, Task<int?>> probe, TimeProvider? clock = null) : IDisposable
+{
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
+    private readonly object sync = new();
+    private readonly Dictionary<string, LatencyReading> readings = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task> pending = new(StringComparer.Ordinal);
+    private CancellationTokenSource lifetime = new();
+    private int generation;
+    private int running;
+    private bool batching;
+    private bool disposed;
+
+    public event Action<string, LatencyReading>? Changed;
+
+    public LatencyReading? Get(string node)
+    {
+        lock (sync) return readings.GetValueOrDefault(node);
+    }
+
+    public void Reset()
+    {
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            generation++;
+            lifetime.Cancel();
+            lifetime.Dispose();
+            lifetime = new();
+            readings.Clear();
+            pending.Clear();
+        }
+    }
+
+    public void Schedule(Node? current, IEnumerable<Node> visible, bool enabled)
+    {
+        lock (sync)
+        {
+            if (!enabled || batching || disposed)
+                return;
+            if (current is not null && running < 2 && IsDue(current, true))
+                Start(current);
+            foreach (var node in visible)
+            {
+                if (running >= 2) break;
+                if (node.Name != current?.Name && IsDue(node, false))
+                    Start(node);
+            }
+        }
+    }
+
+    public async Task TestAsync(Node node)
+    {
+        int version;
+        lock (sync) version = generation;
+        while (true)
+        {
+            Task work;
+            bool started;
+            lock (sync)
+            {
+                if (disposed || version != generation) return;
+                if (pending.TryGetValue(node.Name, out var existing))
+                {
+                    work = existing;
+                    started = true;
+                }
+                else if (running < 6)
+                {
+                    work = Start(node);
+                    started = true;
+                }
+                else
+                {
+                    work = pending.Count > 0 ? Task.WhenAny(pending.Values) : Task.Delay(20);
+                    started = false;
+                }
+            }
+            await work;
+            if (started) return;
+        }
+    }
+
+    public async Task TestAllAsync(IReadOnlyList<Node> nodes)
+    {
+        int batchGeneration;
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (batching) return;
+            batching = true;
+            batchGeneration = generation;
+        }
+        try
+        {
+            var queue = new Queue<Node>(nodes.DistinctBy(node => node.Name));
+            while (true)
+            {
+                Task[] active;
+                lock (sync)
+                {
+                    if (batchGeneration != generation || disposed) return;
+                    while (queue.Count > 0 && running < 6)
+                    {
+                        var node = queue.Dequeue();
+                        if (!pending.ContainsKey(node.Name)) Start(node);
+                    }
+                    active = pending.Values.ToArray();
+                }
+                if (active.Length == 0)
+                {
+                    if (queue.Count == 0) break;
+                    await Task.Delay(20);
+                }
+                else await Task.WhenAny(active);
+            }
+        }
+        finally { lock (sync) batching = false; }
+    }
+
+    private bool IsDue(Node node, bool current)
+    {
+        if (pending.ContainsKey(node.Name)) return false;
+        if (!readings.TryGetValue(node.Name, out var reading)) return true;
+        var seconds = current ? (reading.Milliseconds is null ? 15 : 5) :
+            (reading.Milliseconds is null ? 60 : 30);
+        return time.GetUtcNow() - reading.CheckedAt >= TimeSpan.FromSeconds(seconds);
+    }
+
+    private Task Start(Node node)
+    {
+        var version = generation;
+        var cancellation = lifetime.Token;
+        running++;
+        var task = Task.Run(async () =>
+        {
+            int? delay = null;
+            try { delay = await probe(node, cancellation).ConfigureAwait(false); }
+            catch (Exception) { }
+            finally
+            {
+                lock (sync)
+                {
+                    running--;
+                    if (version == generation && !disposed)
+                    {
+                        pending.Remove(node.Name);
+                        if (!cancellation.IsCancellationRequested)
+                        {
+                            var reading = new LatencyReading(delay, time.GetUtcNow());
+                            var changed = !readings.TryGetValue(node.Name, out var prior) || prior.Milliseconds != delay;
+                            readings[node.Name] = reading;
+                            if (changed) Changed?.Invoke(node.Name, reading);
+                        }
+                    }
+                }
+            }
+        });
+        pending[node.Name] = task;
+        return task;
+    }
+
+    public void Dispose()
+    {
+        lock (sync)
+        {
+            if (disposed) return;
+            disposed = true;
+            lifetime.Cancel();
+            lifetime.Dispose();
+        }
+    }
+}
