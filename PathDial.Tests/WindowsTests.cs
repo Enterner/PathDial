@@ -11,6 +11,44 @@ public sealed class WindowsTests : IDisposable
     private readonly string root = Directory.CreateTempSubdirectory("pathdial-tests-").FullName;
 
     [Fact]
+    public void SwitchingProfilesKeepsNamesAndLastNodesAndProtectsEveryRemoteAddress()
+    {
+        var store = new SettingsStore(root);
+        var a = new SubscriptionProfile(new("https://example.invalid/?token=first", true), "A", "A1");
+        var b = new SubscriptionProfile(new("https://example.invalid/?token=second", true), "B", "B2");
+        var local = new SubscriptionProfile(new(Path.Combine(root, "local.yaml"), false), "本地");
+        store.Save(new Settings().WithProfiles([a, b, local]));
+        Assert.DoesNotContain("token=", File.ReadAllText(store.CurrentFile));
+        var settings = store.Load(false).Settings;
+        Assert.Equal(new[] { a, b, local }, settings.Profiles);
+        store.Save(settings.WithProfiles(settings.Profiles.Prepend(b)) with { Node = "B3" });
+        var switched = store.Load(false).Settings;
+        Assert.Equal(b.Source, switched.Subscription);
+        Assert.Equal(new[] { b with { Node = "B3" }, a, local }, switched.Profiles);
+        Assert.DoesNotContain("token=", File.ReadAllText(store.CurrentFile));
+        store.Save(switched.WithProfiles([]));
+        Assert.Empty(store.Load(false).Settings.Profiles);
+    }
+
+    [Fact]
+    public void CacheIsEncryptedAndScopedToTheFullAddress()
+    {
+        var store = new SettingsStore(root);
+        var source = new Subscription("https://example.invalid/?token=first", true);
+        var second = new Subscription("https://example.invalid/?token=second", true);
+        var content = "example-sensitive-content"u8.ToArray();
+        store.Cache.Save(source, new(content, new()));
+        Assert.Equal(content, store.Cache.Read(source)!.Content);
+        Assert.Null(store.Cache.Read(second));
+        var file = Assert.Single(Directory.GetFiles(Path.Combine(root, "PathDial", "subscriptions")));
+        Assert.DoesNotContain("example-sensitive-content", Encoding.UTF8.GetString(File.ReadAllBytes(file)));
+        File.WriteAllText(file, "damaged");
+        Assert.Null(store.Cache.Read(source));
+        store.RemoveCache(source);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
     public void ImportsLegacyDpapiOnceAndKeepsOldFileUntouched()
     {
         var oldDir = Directory.CreateDirectory(Path.Combine(root, "VPNPlusPlus")).FullName;

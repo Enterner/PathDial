@@ -19,11 +19,11 @@ public sealed class Session(ISessionPlatform platform) : IAsyncDisposable
     public Traffic Traffic { get; private set; } = new();
     public bool Busy => gate.CurrentCount == 0;
 
-    public Task LoadAsync(Settings settings, CancellationToken cancellation) => RunAsync(async () =>
+    public Task LoadAsync(Settings settings, CancellationToken cancellation, bool refresh = false) => RunAsync(async () =>
     {
         if (State is SessionState.Connected or SessionState.Blocked)
             throw new PathDialException("请先断开代理，再更改订阅、内核或网卡。");
-        await ReplaceKernelAsync(settings, cancellation);
+        await ReplaceKernelAsync(settings, cancellation, refresh);
     }, cancellation);
 
     public Task StartAsync(Settings settings, CancellationToken cancellation) => RunAsync(async () =>
@@ -113,16 +113,16 @@ public sealed class Session(ISessionPlatform platform) : IAsyncDisposable
     private async Task EnsureKernelAsync(Settings settings, CancellationToken cancellation)
     {
         if (kernel?.Alive == true && loaded is not null &&
-            (loaded.Subscription, loaded.Mihomo, loaded.Mode, loaded.Proxifyre, loaded.Egress) ==
-            (settings.Subscription, settings.Mihomo, settings.Mode, settings.Proxifyre, settings.Egress))
+            (loaded.Subscription, loaded.Mihomo, loaded.Mode, loaded.Proxifyre, loaded.Egress, loaded.ProbeUrl) ==
+            (settings.Subscription, settings.Mihomo, settings.Mode, settings.Proxifyre, settings.Egress, settings.ProbeUrl))
             return;
         await ReplaceKernelAsync(settings, cancellation);
     }
 
-    private async Task ReplaceKernelAsync(Settings settings, CancellationToken cancellation)
+    private async Task ReplaceKernelAsync(Settings settings, CancellationToken cancellation, bool refresh = false)
     {
         EnsureOnline(settings.Egress);
-        var replacement = await platform.LoadAsync(settings, cancellation);
+        var replacement = await platform.LoadAsync(settings, cancellation, refresh);
         var selected = replacement.Nodes.FirstOrDefault(node => node.Name == settings.Node)?.Name ??
             replacement.Nodes.FirstOrDefault()?.Name;
         try

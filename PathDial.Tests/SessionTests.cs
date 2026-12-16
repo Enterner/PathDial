@@ -87,7 +87,7 @@ public sealed class SessionTests
         public bool IsOnline(string adapter) => Online;
         public ValueTask<IAsyncDisposable> AcquireAsync(string mode, CancellationToken cancellation) =>
             ValueTask.FromResult<IAsyncDisposable>(Ownership);
-        public Task<IKernel> LoadAsync(Settings settings, CancellationToken cancellation) => FailLoad
+        public Task<IKernel> LoadAsync(Settings settings, CancellationToken cancellation, bool refresh = false) => FailLoad
             ? throw new PathDialException("test") : Task.FromResult<IKernel>(Kernel);
         public Task<ITakeover> StartAsync(Settings settings, IKernel kernel, CancellationToken cancellation) => FailStart
             ? throw new PathDialException("test") : Task.FromResult<ITakeover>(Engine);

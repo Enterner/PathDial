@@ -6,10 +6,11 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>PathDial</AssemblyName>
     <Product>PathDial</Product>
-    <Version>0.1.0</Version>
-    <ApplicationIcon Condition="Exists('PathDial.ico')">PathDial.ico</ApplicationIcon>
+    <Version>0.1.1</Version>
+    <ApplicationIcon>PathDial.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="PathDial.ico" />
     <ProjectReference Include="../PathDial.Windows/PathDial.Windows.csproj" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />

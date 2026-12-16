@@ -17,6 +17,10 @@ public sealed class SettingsStore(string? localAppData = null)
     };
     private readonly string data = localAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     public string CurrentFile => Path.Combine(data, "PathDial", "app-settings.json");
+    internal SubscriptionCache Cache => new(Path.GetDirectoryName(CurrentFile)!);
+
+    public void RemoveCache(Subscription source) => Cache.Remove(source);
+    public DateTime? LastUpdated(Subscription source) => source.Remote ? Cache.Updated(source) : null;
     public string? LegacyFile
     {
         get
@@ -46,27 +50,35 @@ public sealed class SettingsStore(string? localAppData = null)
         catch (JsonException) { throw new PathDialException("配置文件格式无效。"); }
 
         var needsEntry = false;
-        var source = document["subscription"] as JsonObject;
-        if (Bool(source, "remote"))
+        var profiles = new List<SubscriptionProfile>();
+        foreach (var entry in Entries(document, "other_subscriptions").Prepend(document))
         {
-            try
+            if (entry["subscription"] is not JsonObject source) continue;
+            var remote = Bool(source, "remote");
+            var value = String(source, "value");
+            if (remote)
             {
-                var raw = Convert.FromBase64String(String(document, "subscription_dpapi"));
-                var value = ProtectedData.Unprotect(raw, null, DataProtectionScope.CurrentUser);
-                source!["value"] = new UTF8Encoding(false, true).GetString(value);
+                try
+                {
+                    var raw = Convert.FromBase64String(String(entry, "subscription_dpapi"));
+                    var bytes = ProtectedData.Unprotect(raw, null, DataProtectionScope.CurrentUser);
+                    value = new UTF8Encoding(false, true).GetString(bytes);
+                }
+                catch (Exception error) when (error is CryptographicException or ArgumentException or FormatException)
+                {
+                    needsEntry = true;
+                    continue;
+                }
             }
-            catch (Exception error) when (error is CryptographicException or ArgumentException or FormatException)
-            {
-                document.Remove("subscription");
-                source = null;
-                needsEntry = true;
-            }
+            if (value.Length > 0)
+                profiles.Add(new(new(value, remote), String(entry, "subscription_name"), String(entry, "node")));
         }
 
         var mode = String(document, "mode");
         var settings = new Settings
         {
             Mihomo = String(document, "mihomo"),
+            ProbeUrl = Settings.ProbeUrls.FirstOrDefault(url => url == String(document, "probe_url")) ?? Settings.ProbeUrls[0],
             Proxifyre = String(document, "proxifyre"),
             Node = String(document, "node"),
             Egress = String(document, "egress"),
@@ -74,8 +86,6 @@ public sealed class SettingsStore(string? localAppData = null)
             AutoRecoverEgress = Bool(document, "auto_recover_egress"),
             NotifyEgressDrop = Bool(document, "notify_egress_drop", true),
             MinimizeToTray = Bool(document, "minimize_to_tray", true),
-            Subscription = source is not null && String(source, "value") is { Length: > 0 } valueText
-                ? new(valueText, Bool(source, "remote")) : null,
             Apps = Entries(document, "apps").Select(app => new AppProfile(String(app, "name"), String(app, "path"),
                 String(app, "directory"), String(app, "arguments"), String(app, "method") is "env" or "chromium" ?
                 String(app, "method") : "auto", Bool(app, "selected", true),
@@ -83,6 +93,7 @@ public sealed class SettingsStore(string? localAppData = null)
                 .Where(app => app.Path.Length > 0).DistinctBy(app => app.Path, StringComparer.OrdinalIgnoreCase).ToArray(),
             SubnetRules = Entries(document, "subnet_rules").Select(ReadRule).OfType<SubnetRule>().ToArray()
         };
+        if (profiles.Count > 0) settings = settings.WithProfiles(profiles);
         if (!currentExists) Save(settings);
         return new(settings, !currentExists, needsEntry);
     }
@@ -90,14 +101,28 @@ public sealed class SettingsStore(string? localAppData = null)
     public void Save(Settings settings)
     {
         var document = JsonSerializer.SerializeToNode(settings, Json)!.AsObject();
-        if (settings.Subscription is { Remote: true } source)
+        if (settings.Subscription is { } source) WriteSource(document, source);
+        var others = new JsonArray();
+        foreach (var profile in settings.OtherSubscriptions)
+        {
+            var entry = new JsonObject { ["subscription_name"] = profile.Name, ["node"] = profile.Node };
+            WriteSource(entry, profile.Source);
+            others.Add(entry);
+        }
+        document["other_subscriptions"] = others;
+        AtomicFile.Write(CurrentFile, Encoding.UTF8.GetBytes(document.ToJsonString(Json)));
+    }
+
+    private static void WriteSource(JsonObject document, Subscription source)
+    {
+        if (source.Remote)
         {
             var encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(source.Value), null,
                 DataProtectionScope.CurrentUser);
             document["subscription"] = new JsonObject { ["remote"] = true };
             document["subscription_dpapi"] = Convert.ToBase64String(encrypted);
         }
-        AtomicFile.Write(CurrentFile, Encoding.UTF8.GetBytes(document.ToJsonString(Json)));
+        else document["subscription"] = JsonSerializer.SerializeToNode(source, Json);
     }
 
     private static IEnumerable<JsonObject> Entries(JsonObject document, string key) =>

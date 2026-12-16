@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using PathDial.Core;
 using YamlDotNet.Serialization;
+using static PathDial.Core.Subscription;
 
 namespace PathDial.Windows;
 
@@ -182,18 +183,6 @@ internal static class Subscriptions
         overrides["interface-name"] = adapter;
         overrides["mptcp"] = false;
         provider["override"] = overrides;
-    }
-
-    private static bool TryWebUri(string source, out Uri address)
-    {
-        if (Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" &&
-            uri.Host.Length > 0 && uri.UserInfo.Length == 0)
-        {
-            address = uri;
-            return true;
-        }
-        address = null!;
-        return false;
     }
 
     private sealed class LocalProxy(int port) : IWebProxy

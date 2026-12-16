@@ -1,11 +1,11 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using PathDial.Core;
@@ -17,7 +17,7 @@ namespace PathDial.Desktop;
 
 public partial class MainWindow : FluentWindow
 {
-    private const double PopupRowHeight = 42;
+    private const double PopupRowHeight = 50;
     private readonly ViewModel model;
     private readonly DispatcherTimer refresh;
     private readonly Forms.NotifyIcon tray;
@@ -32,6 +32,10 @@ public partial class MainWindow : FluentWindow
     {
         this.model = model;
         InitializeComponent();
+        // WPF initially decodes the smallest ICO frame, which blurs when scaled up in the sidebar.
+        if (Icon is BitmapFrame { Decoder: IconBitmapDecoder decoder })
+            Icon = decoder.Frames.MaxBy(frame => frame.PixelWidth);
+
         DataContext = model;
         NodePopup.DataContext = model;
         NodePopup.CustomPopupPlacementCallback = PositionPopup;
@@ -134,33 +138,31 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    private async void OnElevate(object sender, RoutedEventArgs args)
+    private async void OnEditSubscription(object sender, RoutedEventArgs args)
     {
-        if (WindowsPlatform.Administrator)
-        {
-            System.Windows.MessageBox.Show(this, "当前已使用管理员权限运行。", "PathDial");
-            return;
-        }
-        try
-        {
-            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
-            start.ArgumentList.Add("--after-elevation");
-            using var process = Process.Start(start);
-            if (process is not null) await ExitAsync();
-        }
-        catch (Win32Exception)
-        { System.Windows.MessageBox.Show(this, "管理员启动未完成。", "PathDial"); }
-    }
-
-    private void OnUrlChanged(object sender, RoutedEventArgs args)
-    {
-        if (sender is PasswordBox box) model.SetUrl(box.Password);
+        var previous = (sender as FrameworkElement)?.Tag as SubscriptionRow;
+        if (Editors.EditSubscription(this, previous?.Profile) is { } profile)
+            await model.SaveSubscriptionAsync(profile, previous?.Profile);
     }
 
     private async void OnBrowseSubscription(object sender, RoutedEventArgs args)
     {
         var selected = Browse("导入本地订阅", "订阅文件|*.yaml;*.yml;*.txt;*.conf|所有文件|*.*");
-        if (selected is not null) await model.ImportAsync(new(selected, false));
+        if (selected is not null) await model.SaveSubscriptionAsync(new(new(selected, false)));
+    }
+
+    private async void OnUseSubscription(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { Tag: SubscriptionRow row }) await model.UseSubscriptionAsync(row);
+    }
+
+    private async void OnRemoveSubscription(object sender, RoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement { Tag: SubscriptionRow row }) return;
+        var note = row.Current && model.Subscriptions.Count() > 1 ? "将切换到列表中的下一个订阅。" : "";
+        if (MessageBox.Show(this, $"移除订阅「{row.Title}」及其缓存？{note}", "移除订阅",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+            await model.RemoveSubscriptionAsync(row);
     }
 
     private async void OnBrowseMihomo(object sender, RoutedEventArgs args)

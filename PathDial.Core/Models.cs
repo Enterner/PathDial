@@ -1,9 +1,24 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json.Serialization;
 
 namespace PathDial.Core;
 
-public sealed record Subscription(string Value, bool Remote);
+public sealed record Subscription(string Value, bool Remote)
+{
+    public static bool TryWebUri(string source, out Uri address)
+    {
+        if (Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" &&
+            uri.Host.Length > 0 && uri.UserInfo.Length == 0)
+        {
+            address = uri;
+            return true;
+        }
+        address = null!;
+        return false;
+    }
+}
+public sealed record SubscriptionProfile(Subscription Source, string Name = "", string Node = "");
 public sealed record AppProfile(string Name, string Path, string Directory = "", string Arguments = "",
     string Method = "auto", bool Selected = true, bool MatchFolder = false, bool Chromium = false);
 public sealed record SubnetRule(string Id, string Name, string Subnet, string Interface,
@@ -37,9 +52,34 @@ public sealed record SubnetRule(string Id, string Name, string Subnet, string In
 
 public sealed record Settings
 {
+    public static IReadOnlyList<string> ProbeUrls { get; } =
+    [
+        "https://cp.cloudflare.com/generate_204",
+        "https://www.gstatic.com/generate_204",
+        "https://www.google.com/generate_204"
+    ];
+    public string ProbeUrl { get; init; } = ProbeUrls[0];
     public string Mihomo { get; init; } = "";
     public string Proxifyre { get; init; } = "";
     public Subscription? Subscription { get; init; }
+    public string SubscriptionName { get; init; } = "";
+    [JsonIgnore]
+    public IReadOnlyList<SubscriptionProfile> OtherSubscriptions { get; init; } = [];
+    [JsonIgnore]
+    public IEnumerable<SubscriptionProfile> Profiles => Subscription is null ? OtherSubscriptions :
+        OtherSubscriptions.Prepend(new(Subscription, SubscriptionName, Node));
+
+    public Settings WithProfiles(IEnumerable<SubscriptionProfile> profiles)
+    {
+        var ordered = profiles.DistinctBy(profile => profile.Source).ToArray();
+        var current = ordered.FirstOrDefault();
+        return this with
+        {
+            Subscription = current?.Source, SubscriptionName = current?.Name ?? "",
+            Node = current?.Node ?? "", OtherSubscriptions = ordered.Skip(1).ToArray()
+        };
+    }
+
     public string Node { get; init; } = "";
     public string Egress { get; init; } = "";
     public string Mode { get; init; } = EngineMode.ProxiFyre;
@@ -81,6 +121,6 @@ public interface ISessionPlatform
 {
     bool IsOnline(string adapter);
     ValueTask<IAsyncDisposable> AcquireAsync(string mode, CancellationToken cancellation);
-    Task<IKernel> LoadAsync(Settings settings, CancellationToken cancellation);
+    Task<IKernel> LoadAsync(Settings settings, CancellationToken cancellation, bool refresh = false);
     Task<ITakeover> StartAsync(Settings settings, IKernel kernel, CancellationToken cancellation);
 }

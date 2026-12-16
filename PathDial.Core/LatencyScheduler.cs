@@ -5,6 +5,8 @@ public sealed record LatencyReading(int? Milliseconds, DateTimeOffset CheckedAt)
 public sealed class LatencyScheduler(
     Func<Node, CancellationToken, Task<int?>> probe, TimeProvider? clock = null) : IDisposable
 {
+    private const int AutoLimit = 6;
+    private const int TotalLimit = 12;
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly object sync = new();
     private readonly Dictionary<string, LatencyReading> readings = new(StringComparer.Ordinal);
@@ -12,6 +14,8 @@ public sealed class LatencyScheduler(
     private CancellationTokenSource lifetime = new();
     private int generation;
     private int running;
+    private Node? selected;
+    private Node[] viewport = [];
     private bool batching;
     private bool disposed;
 
@@ -33,6 +37,8 @@ public sealed class LatencyScheduler(
             lifetime = new();
             readings.Clear();
             pending.Clear();
+            selected = null;
+            viewport = [];
         }
     }
 
@@ -40,16 +46,21 @@ public sealed class LatencyScheduler(
     {
         lock (sync)
         {
-            if (!enabled || batching || disposed)
-                return;
-            if (current is not null && running < 2 && IsDue(current, true))
-                Start(current);
-            foreach (var node in visible)
-            {
-                if (running >= 2) break;
-                if (node.Name != current?.Name && IsDue(node, false))
-                    Start(node);
-            }
+            if (disposed) return;
+            selected = enabled ? current : null;
+            viewport = enabled ? visible.ToArray() : [];
+            FillViewport();
+        }
+    }
+
+    private void FillViewport()
+    {
+        if (batching || disposed || running >= AutoLimit) return;
+        if (selected is not null && IsDue(selected, true)) Start(selected);
+        foreach (var node in viewport)
+        {
+            if (running >= AutoLimit) break;
+            if (node.Name != selected?.Name && IsDue(node, false)) Start(node);
         }
     }
 
@@ -69,7 +80,7 @@ public sealed class LatencyScheduler(
                     work = existing;
                     started = true;
                 }
-                else if (running < 6)
+                else if (running < TotalLimit)
                 {
                     work = Start(node);
                     started = true;
@@ -104,7 +115,7 @@ public sealed class LatencyScheduler(
                 lock (sync)
                 {
                     if (batchGeneration != generation || disposed) return;
-                    while (queue.Count > 0 && running < 6)
+                    while (queue.Count > 0 && running < TotalLimit)
                     {
                         var node = queue.Dequeue();
                         if (!pending.ContainsKey(node.Name)) Start(node);
@@ -116,10 +127,17 @@ public sealed class LatencyScheduler(
                     if (queue.Count == 0) break;
                     await Task.Delay(20);
                 }
-                else await Task.WhenAny(active);
+                else await Task.WhenAny(active).ConfigureAwait(false);
             }
         }
-        finally { lock (sync) batching = false; }
+        finally
+        {
+            lock (sync)
+            {
+                batching = false;
+                if (generation != batchGeneration) FillViewport();
+            }
+        }
     }
 
     private bool IsDue(Node node, bool current)
@@ -127,7 +145,7 @@ public sealed class LatencyScheduler(
         if (pending.ContainsKey(node.Name)) return false;
         if (!readings.TryGetValue(node.Name, out var reading)) return true;
         var seconds = current ? (reading.Milliseconds is null ? 15 : 5) :
-            (reading.Milliseconds is null ? 60 : 30);
+            (reading.Milliseconds is null ? 30 : 15);
         return time.GetUtcNow() - reading.CheckedAt >= TimeSpan.FromSeconds(seconds);
     }
 
@@ -157,6 +175,7 @@ public sealed class LatencyScheduler(
                             if (changed) Changed?.Invoke(node.Name, reading);
                         }
                     }
+                    FillViewport();
                 }
             }
         });

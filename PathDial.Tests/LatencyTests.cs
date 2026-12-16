@@ -6,7 +6,7 @@ namespace PathDial.Tests;
 public sealed class LatencyTests
 {
     [Fact]
-    public async Task AutoPrioritizesCurrentAndCapsInFlightAtTwo()
+    public async Task AutoPrioritizesCurrentAndImmediatelyRefillsFromLatestViewport()
     {
         var started = new ConcurrentQueue<string>();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -19,12 +19,13 @@ public sealed class LatencyTests
         var names = Enumerable.Range(0, 1000).Select(i => new Node(i.ToString(), "TCP")).ToArray();
         scheduler.Schedule(names[200], names.Skip(100).Take(10), enabled: true);
         scheduler.Schedule(names[200], names.Skip(500).Take(10), enabled: true);
-        await UntilAsync(() => started.Count == 2);
-        Assert.Equal(new[] { "100", "200" }, started.Order().ToArray());
+        await UntilAsync(() => started.Count == 6);
+        Assert.Equal(new[] { "100", "101", "102", "103", "104", "200" }, started.Order().ToArray());
         release.SetResult();
-        await UntilAsync(() => scheduler.Get("200") is not null);
+        await UntilAsync(() => scheduler.Get("200") is not null && scheduler.Get("509") is not null);
         scheduler.Schedule(names[200], names.Take(10), enabled: false);
-        Assert.Equal(2, started.Count);
+        Assert.Equal(16, started.Count);
+        Assert.DoesNotContain("105", started);
     }
 
     [Fact]
@@ -70,7 +71,7 @@ public sealed class LatencyTests
         scheduler.Reset();
         var nodes = Enumerable.Range(0, 12).Select(i => new Node(i.ToString(), "TCP")).ToArray();
         var batch = scheduler.TestAllAsync(nodes);
-        await UntilAsync(() => Volatile.Read(ref started) == 5);
+        await UntilAsync(() => Volatile.Read(ref started) == 11);
         scheduler.Schedule(new("ignored", "TCP"), [], true);
         old.SetResult(900);
         await pending;

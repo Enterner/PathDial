@@ -14,7 +14,7 @@ public partial class App : Application
         base.OnStartup(e);
         var demo = e.Args.Contains("--demo", StringComparer.OrdinalIgnoreCase);
         instance = new(false, demo ? @"Local\PathDial.Demo" : @"Local\PathDial.Desktop");
-        try { ownsInstance = instance.WaitOne(e.Args.Contains("--after-elevation") ? TimeSpan.FromSeconds(10) : TimeSpan.Zero); }
+        try { ownsInstance = instance.WaitOne(TimeSpan.Zero); }
         catch (AbandonedMutexException) { ownsInstance = true; }
         if (!ownsInstance)
         {
@@ -25,7 +25,7 @@ public partial class App : Application
 
         var store = new SettingsStore();
         SettingsResult loaded;
-        var message = "在「网络与设置」中导入订阅。";
+        var message = "在「网络与设置」中添加订阅。";
         try
         {
             var import = !demo && !File.Exists(store.CurrentFile) && store.LegacyFile is not null &&

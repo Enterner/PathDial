@@ -9,6 +9,33 @@ namespace PathDial.Desktop;
 
 internal static class Editors
 {
+    internal static SubscriptionProfile? EditSubscription(Window owner, SubscriptionProfile? profile)
+    {
+        var (dialog, panel) = Make(owner, profile is null ? "添加远程订阅" : "编辑订阅", 480);
+        var name = Field(panel, "订阅名称（可选）", profile?.Name ?? "");
+        var remote = profile?.Source.Remote ?? true;
+        var address = new PasswordBox { Password = profile?.Source.Value ?? "" };
+        if (remote)
+        {
+            panel.Children.Add(new Label { Content = "订阅 URL", Target = address, Margin = new(0, 5, 0, 0) });
+            panel.Children.Add(address);
+        }
+        else
+        {
+            var path = Field(panel, "订阅文件", profile!.Source.Value);
+            path.IsReadOnly = true;
+        }
+        AddButtons(dialog, panel, () =>
+        {
+            if (!remote || Subscription.TryWebUri(address.Password.Trim(), out _)) return true;
+            MessageBox.Show(dialog, "请输入有效的 HTTP 或 HTTPS 订阅地址。", "订阅");
+            return false;
+        });
+        if (dialog.ShowDialog() != true) return null;
+        var source = remote ? new Subscription(address.Password.Trim(), true) : profile!.Source;
+        return new(source, name.Text.Trim(), profile?.Node ?? "");
+    }
+
     internal static AppProfile? EditApp(Window owner, AppProfile app)
     {
         var (dialog, panel) = Make(owner, "编辑代理应用", 520);

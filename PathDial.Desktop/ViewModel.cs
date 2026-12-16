@@ -81,6 +81,20 @@ public sealed class RuleRow(SubnetRule rule, Action<RuleRow, bool> toggle) : Bin
 
 public sealed record Choice(string Key, string Name);
 
+public sealed class SubscriptionRow(SubscriptionProfile profile, bool current, DateTime? updated)
+{
+    internal SubscriptionProfile Profile => profile;
+    public bool Current => current;
+    public string Action => current ? "刷新" : "使用";
+    private string Location => !profile.Source.Remote ? Path.GetFileName(profile.Source.Value) :
+        Subscription.TryWebUri(profile.Source.Value, out var uri) ? uri.Host : "远程订阅";
+    public string Title => profile.Name.Length > 0 ? profile.Name : Location;
+    public string Details => profile.Source.Remote
+        ? (profile.Name.Length > 0 ? Location : "远程订阅") +
+            (updated is { } time ? $" · 更新于 {time:yyyy-MM-dd HH:mm}" : " · 尚未缓存")
+        : profile.Source.Value;
+}
+
 internal sealed class Command(Func<Task> run, Func<bool>? enabled = null) : ICommand
 {
     public event EventHandler? CanExecuteChanged;
@@ -113,7 +127,6 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     private bool closing;
     private string search = "";
     private string status;
-    private string subscriptionUrl = "";
     private string subnetStatus = "尚未应用网段规则。";
     private string diagnostics = "正在检查权限与驱动…";
     private IReadOnlyList<NodeRow> filteredNodes = [];
@@ -140,9 +153,6 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         RecoverCommand = new Command(() => RunAsync(async token => { await session.RecoverAsync(token); Status = "代理已恢复。"; }), () => !busy && IsBlocked);
         TestOneCommand = new Command(() => TestAsync(false), () => !busy && !testing && SelectedRow is not null && !IsBlocked && LinkOnline);
         TestAllCommand = new Command(() => TestAsync(true), () => !busy && !testing && HasNodes && !IsBlocked && LinkOnline);
-        ImportUrlCommand = new Command(() => ImportAsync(new(subscriptionUrl.Trim(), true)), () => CanConfigure && !string.IsNullOrWhiteSpace(subscriptionUrl));
-        RefreshCommand = new Command(() => settings.Subscription is { } source ? ImportAsync(source) : Task.CompletedTask,
-            () => CanConfigure && settings.Subscription is not null);
         AdapterCommand = new Command(() => RunAsync(RefreshAdaptersAsync), () => !busy);
         DiagnosticsCommand = new Command(() => RunAsync(RefreshDiagnosticsAsync), () => !busy);
         ApplySubnetCommand = new Command(() => RunAsync(async token =>
@@ -158,7 +168,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             Status = SubnetStatus;
         }, subnetOperation: true), () => !busy);
         commands = [ (Command)ToggleCommand, (Command)RecoverCommand, (Command)TestOneCommand, (Command)TestAllCommand,
-            (Command)ImportUrlCommand, (Command)RefreshCommand, (Command)AdapterCommand, (Command)DiagnosticsCommand,
+            (Command)AdapterCommand, (Command)DiagnosticsCommand,
             (Command)ApplySubnetCommand, (Command)ClearSubnetCommand ];
         foreach (var app in settings.Apps) Apps.Add(new(app, ToggleApp));
         foreach (var rule in settings.SubnetRules) Rules.Add(new(rule, ToggleRule));
@@ -180,8 +190,6 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public ICommand RecoverCommand { get; }
     public ICommand TestOneCommand { get; }
     public ICommand TestAllCommand { get; }
-    public ICommand ImportUrlCommand { get; }
-    public ICommand RefreshCommand { get; }
     public ICommand AdapterCommand { get; }
     public ICommand DiagnosticsCommand { get; }
     public ICommand ApplySubnetCommand { get; }
@@ -197,7 +205,9 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public IReadOnlyList<NodeRow> Nodes => nodes;
     public IReadOnlyList<NodeRow> FilteredNodes => filteredNodes;
     public NodeRow? SelectedRow => rows.GetValueOrDefault(demo ? settings.Node : session.Selected);
-    public string NodeLabel => SelectedRow?.Name ?? "导入订阅后选择节点";
+    public string NodeLabel => SelectedRow?.Name ?? EmptyNodesMessage;
+    public string EmptyNodesMessage => settings.Subscription is null ? "在「网络与设置」中添加订阅" :
+        busy ? "正在加载节点…" : "订阅已保存，可在「网络与设置」中刷新";
     public string CurrentDelay => SelectedRow?.Delay ?? "—";
     public bool HasNodes => nodes.Length > 0;
     public bool IsActive => demo ? demoConnected : session.State is SessionState.Connected or SessionState.Blocked;
@@ -222,9 +232,23 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public string Download => FormatBytes(session.Traffic.Download);
     public string MihomoPath => settings.Mihomo;
     public string ProxiFyrePath => settings.Proxifyre;
+    public IEnumerable<SubscriptionRow> Subscriptions => settings.Profiles.Select(profile =>
+        new SubscriptionRow(profile, profile.Source == settings.Subscription, demo ? null : store.LastUpdated(profile.Source)));
     public string SubscriptionStatus => settings.Subscription is null
-        ? "支持远程 URL、本地 YAML、节点列表与 Base64"
-        : $"{(settings.Subscription.Remote ? "远程订阅" : "本地订阅")} · {(HasNodes ? $"{nodes.Length} 个节点" : "待加载")}";
+        ? "尚未添加订阅，支持远程 URL、本地 YAML、节点列表与 Base64。"
+        : $"已保存 {1 + settings.OtherSubscriptions.Count} 个订阅 · " +
+          (HasNodes ? $"当前 {nodes.Length} 个节点" : "当前订阅尚未加载") +
+          (IsActive ? " · 断开代理后可更改订阅" : "");
+    public IReadOnlyList<string> ProbeUrls => Settings.ProbeUrls;
+    public string ProbeUrl
+    {
+        get => settings.ProbeUrl;
+        set
+        {
+            if (CanConfigure && value != ProbeUrl && ProbeUrls.Contains(value))
+                _ = ReconfigureAsync(settings with { ProbeUrl = value });
+        }
+    }
     public string Diagnostics { get => diagnostics; private set { diagnostics = value; Changed(); } }
     public string Status { get => status; private set { if (status != value) { status = value; Changed(); } } }
     public string SubnetStatus { get => subnetStatus; private set { subnetStatus = value; Changed(); } }
@@ -270,28 +294,80 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         Changed(name);
     }
 
-    internal void SetUrl(string url) { subscriptionUrl = url; foreach (var command in commands) command.Refresh(); }
-
     internal Task InitializeAsync() => RunAsync(async token =>
     {
-        await RefreshDiagnosticsAsync(token);
-        try { await RefreshAdaptersAsync(token); }
-        catch (PathDialException error) { Status = error.Message; }
-        if (!demo && settings.Subscription is not null && settings.Mihomo.Length > 0 && LinkOnline)
-            await LoadAsync(settings.Subscription, token);
+        var discovery = DiscoverAdaptersAsync(token);
+        var load = !demo && settings.Subscription is not null ? LoadAsync(settings, token) : Task.CompletedTask;
+        await Task.WhenAll(discovery, RefreshDiagnosticsAsync(token), load);
     });
 
-    internal Task ImportAsync(Subscription source) => RunAsync(cancellation => LoadAsync(source, cancellation));
-
-    private async Task LoadAsync(Subscription source, CancellationToken cancellation)
+    private async Task DiscoverAdaptersAsync(CancellationToken token)
     {
-        if (demo) return;
-        Status = "正在验证订阅…";
-        var requested = settings with { Subscription = source };
-        await Task.Run(() => session.LoadAsync(requested, cancellation), cancellation);
-        Persist(requested with { Node = session.Selected });
-        subscriptionUrl = "";
-        Status = $"已加载 {session.Nodes.Count} 个节点。";
+        try { await RefreshAdaptersAsync(token); }
+        catch (PathDialException error) { Status = error.Message; }
+    }
+
+    internal Task SaveSubscriptionAsync(SubscriptionProfile profile, SubscriptionProfile? previous = null) => RunAsync(async token =>
+    {
+        if (IsActive) return;
+        if (settings.Profiles.Any(item => item.Source == profile.Source && item.Source != previous?.Source))
+            throw new PathDialException("该订阅已经保存，可以直接选择「使用」或「刷新」。");
+        var profiles = previous is null ? settings.Profiles.Append(profile) :
+            settings.Profiles.Select(item => item.Source == previous.Source ? profile : item);
+        var next = settings.WithProfiles(profiles);
+        var switching = next.Subscription != settings.Subscription;
+        // Persist new addresses before the first network request, even if the server is offline.
+        if (!switching || !HasNodes) Persist(next);
+        if (switching) await LoadAsync(next, token);
+        else Status = previous is null ? "订阅已保存，点击「使用」切换。" : "订阅已更新。";
+        if (!demo && previous is not null && previous.Source != profile.Source) store.RemoveCache(previous.Source);
+    });
+
+    internal Task UseSubscriptionAsync(SubscriptionRow row) => RunAsync(async token =>
+    {
+        if (IsActive) return;
+        var next = row.Current ? settings : settings.WithProfiles(settings.Profiles.Prepend(row.Profile));
+        if (!HasNodes && !row.Current) Persist(next);
+        await LoadAsync(next, token, refresh: row.Current);
+    });
+
+    internal Task RemoveSubscriptionAsync(SubscriptionRow row) => RunAsync(async token =>
+    {
+        if (IsActive) return;
+        var next = settings.WithProfiles(settings.Profiles.Where(item => item.Source != row.Profile.Source));
+        Persist(next);
+        if (row.Current && !demo) await session.ResetAsync(token);
+        if (!demo) store.RemoveCache(row.Profile.Source);
+        Status = "订阅已移除。";
+        if (row.Current && next.Subscription is not null) await LoadAsync(next, token);
+    });
+
+    private async Task LoadAsync(Settings requested, CancellationToken cancellation, bool refresh = false)
+    {
+        if (demo)
+        {
+            Persist(requested with { Node = settings.Node });
+            Status = "演示订阅已加载。";
+            return;
+        }
+        var cached = !refresh && requested.Subscription is { } source && store.LastUpdated(source) is not null;
+        Status = cached ? "正在读取本地缓存…" : "正在加载订阅…";
+        try
+        {
+            await Task.Run(() => session.LoadAsync(requested, cancellation, refresh), cancellation);
+        }
+        catch (PathDialException error)
+        {
+            var detail = HasNodes ? "已保留原有节点。" : "订阅已保存，可在设置中重试。";
+            throw new PathDialException(error.Message + detail);
+        }
+        // Keep the UI aligned with the new kernel even if saving its selection fails.
+        var previous = settings;
+        settings = requested with { Node = session.Selected };
+        Changed(nameof(Subscriptions));
+        if (settings != previous) store.Save(settings);
+        Search = "";
+        Status = $"{(cached ? "已从本地缓存加载" : "已加载")} {session.Nodes.Count} 个节点。";
     }
 
     internal Task SetExecutableAsync(string path, bool mihomo) => ReconfigureAsync(mihomo
@@ -305,7 +381,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         linkOnline = demo || await Task.Run(() => platform.IsOnline(Egress), token);
         await session.ResetAsync(token);
         if (!demo && settings.Subscription is not null && settings.Mihomo.Length > 0 && LinkOnline)
-            await LoadAsync(settings.Subscription, token);
+            await LoadAsync(settings, token);
     });
 
     private async Task ToggleAsync(CancellationToken cancellation)
@@ -422,8 +498,11 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         finally
         {
             busy = false;
-            UpdateNodes();
-            RefreshState();
+            if (!closing)
+            {
+                UpdateNodes();
+                RefreshState();
+            }
         }
     }
 
@@ -516,8 +595,15 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
 
     private void Persist(Settings value)
     {
+        var profilesChanged = settings.Subscription != value.Subscription || settings.Node != value.Node ||
+            settings.OtherSubscriptions != value.OtherSubscriptions || settings.SubscriptionName != value.SubscriptionName;
         if (!demo) store.Save(value);
         settings = value;
+        if (profilesChanged)
+        {
+            Changed(nameof(Subscriptions));
+            Changed(nameof(SubscriptionStatus));
+        }
     }
 
     private void UpdateNodes()
@@ -554,7 +640,8 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     {
         foreach (var property in new[] { nameof(CanConfigure), nameof(CanEditApps), nameof(PowerLabel), nameof(IsBlocked),
             nameof(IsActive), nameof(StateText), nameof(EngineMessage), nameof(Outlet), nameof(Mode), nameof(Egress),
-            nameof(HasNodes), nameof(SubscriptionStatus), nameof(MihomoPath), nameof(ProxiFyrePath),
+            nameof(HasNodes), nameof(NodeLabel), nameof(EmptyNodesMessage), nameof(SubscriptionStatus),
+            nameof(MihomoPath), nameof(ProxiFyrePath), nameof(ProbeUrl),
             nameof(ConnectionCount), nameof(Upload), nameof(Download), nameof(AutoRecover), nameof(NotifyDrop),
             nameof(MinimizeToTray) }) Changed(property);
         ShowSelected();

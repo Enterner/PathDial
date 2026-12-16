@@ -3,7 +3,7 @@
 ## 新电脑怎么安装
 
 1. 使用 Windows x64。当前预览版在 Windows 11 x64（内部版本 26200）验证构建与本地 Mihomo 功能。其他 Windows 版本还需同时满足 [.NET 10 系统支持范围](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md) 和所选驱动的要求。
-2. 完整解压 `PathDial-<版本>-win-x64.zip`。打开 `PathDial.exe`，程序会自动找到同目录的 `mihomo.exe`。自包含包已带 .NET 10 桌面运行时。
+2. 完整解压 `PathDial-<版本>-win-x64.zip`。打开 `PathDial.exe`，按 Windows 提示确认管理员权限。程序会自动找到同目录的 `mihomo.exe`。自包含包已带 .NET 10 桌面运行时。
 3. 在「网络与设置」导入可用的远程订阅、本地 YAML、节点列表或 Base64 订阅。远程订阅需要可访问订阅服务器，代理需要能连接所选节点。若从另一台电脑迁移，请在新电脑重新填写远程订阅地址，并检查本地订阅和应用的文件路径。
 4. 按下面的表选择接管引擎。想先验证基本功能，可用「代理启动应用」。
 

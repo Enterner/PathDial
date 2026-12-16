@@ -16,11 +16,16 @@ internal enum DriverServiceState { Unavailable, NotInstalled, Inactive, Running 
 public sealed class WindowsPlatform : ISessionPlatform
 {
     private readonly string directory;
+    private readonly SubscriptionCache cache;
     private readonly object leaseSync = new();
     private FileStream? lease;
     private int owners;
 
-    public WindowsPlatform(SettingsStore store) => directory = Path.GetDirectoryName(store.CurrentFile)!;
+    public WindowsPlatform(SettingsStore store)
+    {
+        directory = Path.GetDirectoryName(store.CurrentFile)!;
+        cache = store.Cache;
+    }
 
     public static bool Administrator
     {
@@ -185,8 +190,8 @@ public sealed class WindowsPlatform : ISessionPlatform
         return new(name, list);
     }
 
-    public Task<IKernel> LoadAsync(Settings settings, CancellationToken cancellation) =>
-        Mihomo.LoadAsync(settings, ResolveEgress(settings.Egress), cancellation);
+    public Task<IKernel> LoadAsync(Settings settings, CancellationToken cancellation, bool refresh = false) =>
+        Mihomo.LoadAsync(settings, ResolveEgress(settings.Egress), cancellation, cache: cache, refresh: refresh);
 
     public async Task<ITakeover> StartAsync(Settings settings, IKernel kernel, CancellationToken cancellation)
     {

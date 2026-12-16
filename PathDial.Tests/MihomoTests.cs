@@ -89,7 +89,7 @@ public sealed class MihomoTests
             proxies:
               - {name: Remote node, type: http, server: 127.0.0.1, port: 8080}
             """);
-        var fixture = RespondAsync(listener, cancellation.Token, body);
+        var fixture = RespondAsync(listener, cancellation.Token, _ => body);
         try
         {
             var source = new Settings
@@ -108,7 +108,61 @@ public sealed class MihomoTests
         }
     }
 
-    private static async Task RespondAsync(TcpListener server, CancellationToken cancellation, byte[]? subscription = null)
+    [Fact]
+    public async Task CachedSubscriptionAndProviderSurviveFailedRefreshAndOfflineRestart()
+    {
+        var executable = Environment.GetEnvironmentVariable("PATHDIAL_TEST_MIHOMO");
+        if (string.IsNullOrWhiteSpace(executable)) return;
+        var root = Directory.CreateTempSubdirectory("pathdial-cache-test-").FullName;
+        var cache = new SubscriptionCache(root);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var source = new Subscription($"http://127.0.0.1:{port}/subscription", true);
+        var settings = new Settings { Mihomo = executable, Subscription = source, Mode = EngineMode.Launch };
+        var config = Encoding.UTF8.GetBytes($"""
+            proxy-providers:
+              test:
+                type: http
+                url: http://127.0.0.1:{port}/provider
+            """);
+        var provider = "proxies: [{name: Cached, type: http, server: 127.0.0.1, port: 8080}]"u8.ToArray();
+        var requests = 0;
+        using var server = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
+        var fixture = RespondAsync(listener, server.Token, request =>
+        {
+            Interlocked.Increment(ref requests);
+            return request!.Contains("/provider") ? provider : config;
+        });
+        try
+        {
+            await using (var initial = await Mihomo.LoadAsync(settings, null, cancellation.Token, cache: cache))
+                Assert.Equal("Cached", Assert.Single(initial.Nodes).Name);
+            var count = Volatile.Read(ref requests);
+            Assert.True(count >= 2);
+            await using (var warm = await Mihomo.LoadAsync(settings, null, cancellation.Token, cache: cache))
+                Assert.Equal("Cached", Assert.Single(warm.Nodes).Name);
+            Assert.Equal(count, Volatile.Read(ref requests));
+            config = "proxies: []"u8.ToArray();
+            await Assert.ThrowsAsync<PathDialException>(() =>
+                Mihomo.LoadAsync(settings, null, cancellation.Token, cache: cache, refresh: true));
+            Assert.Equal(count + 1, Volatile.Read(ref requests));
+            await server.CancelAsync();
+            await fixture;
+            listener.Stop();
+            await using var offline = await Mihomo.LoadAsync(settings, null, cancellation.Token, cache: cache);
+            Assert.Equal("Cached", Assert.Single(offline.Nodes).Name);
+        }
+        finally
+        {
+            await server.CancelAsync();
+            await fixture;
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static async Task RespondAsync(TcpListener server, CancellationToken cancellation, Func<string?, byte[]>? response = null)
     {
         try
         {
@@ -120,8 +174,9 @@ public sealed class MihomoTests
                 var request = await reader.ReadLineAsync(cancellation);
                 string? line;
                 do { line = await reader.ReadLineAsync(cancellation); } while (!string.IsNullOrEmpty(line));
-                if (subscription is not null)
+                if (response is not null)
                 {
+                    var subscription = response(request);
                     await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {subscription.Length}\r\nConnection: close\r\n\r\n"), cancellation);
                     await stream.WriteAsync(subscription, cancellation);
                     continue;

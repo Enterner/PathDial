@@ -1,5 +1,8 @@
 # PathDial
 
+[![下载 Windows x64 便携版 v0.1.1](https://img.shields.io/badge/下载_Windows_x64-v0.1.1-087E75?style=for-the-badge)](https://github.com/Enterner/PathDial/releases/download/v0.1.1/PathDial-0.1.1-win-x64.zip)
+[最新版本与更新说明](https://github.com/Enterner/PathDial/releases/latest)
+
 PathDial 是面向 Windows 的按应用分流客户端。用 C#、.NET 10、WPF 和 WPF UI 实现，以 VPN++ 2.1.4 为功能基线。
 
 ## 使用场景
@@ -22,9 +25,13 @@ PathDial 是面向 Windows 的按应用分流客户端。用 C#、.NET 10、WPF 
 
 ## 运行
 
-从 `artifacts/PathDial-<版本>-win-x64.zip` 解压完整目录，打开 `PathDial.exe`。标准包包括 .NET 桌面运行时、Mihomo 和 ProxiFyre 联网安装程序。新电脑安装步骤、各引擎的前置条件和再分发说明见 [前置条件与随包分发](PREREQUISITES.md)。
+点击上方下载按钮，或从 [GitHub Releases](https://github.com/Enterner/PathDial/releases/latest) 的 Assets 中下载 `PathDial-<版本>-win-x64.zip`。升级前请从托盘退出旧版。完整解压后打开 `PathDial.exe`，出现 Windows 用户账户控制提示时请选择「是」。标准包包括 .NET 桌面运行时、Mihomo 和 ProxiFyre 联网安装程序。新电脑安装步骤、各引擎的前置条件和再分发说明见 [前置条件与随包分发](PREREQUISITES.md)。
 
-首启可以导入当前 Windows 用户的 VPN++ 设置。本地订阅保留原路径，远程订阅由当前用户的 DPAPI 加密保存。导入后由用户开启代理或应用网段规则。
+首启可以导入当前 Windows 用户的 VPN++ 设置。在「网络与设置」中可保存多个订阅，点击「使用」切换并恢复该订阅上次选择的节点。切换或刷新前请先断开代理。
+
+本地订阅按原路径读取。远程地址和已验证的订阅缓存由当前用户的 DPAPI 加密保存。启动时优先使用缓存，首次加载或缺少可用缓存时下载。点击当前订阅的「刷新」可获取最新节点，刷新失败会保留原有节点和缓存。
+
+节点测速使用 Mihomo 的统一延迟模式。在「网络与设置 → 节点测速地址」中可选择与其他客户端相同的测试目标。
 
 | 引擎 | 接管范围 | 依赖 |
 | --- | --- | --- |
