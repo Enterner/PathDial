@@ -21,6 +21,14 @@ public sealed class SettingsStore(string? localAppData = null)
 
     public void RemoveCache(Subscription source) => Cache.Remove(source);
     public DateTime? LastUpdated(Subscription source) => source.Remote ? Cache.Updated(source) : null;
+    public SubscriptionUsage? Usage(Subscription source) => source.Remote ? Cache.Usage(source) : null;
+    public async Task<bool> PrefetchAsync(Subscription source, CancellationToken cancellation)
+    {
+        if (!source.Remote) return false;
+        var fetched = await Subscriptions.FetchAsync(source, null, cancellation);
+        Cache.Save(source, new(fetched.Content, new(), fetched.Usage));
+        return true;
+    }
     public string? LegacyFile
     {
         get
@@ -71,10 +79,16 @@ public sealed class SettingsStore(string? localAppData = null)
                 }
             }
             if (value.Length > 0)
-                profiles.Add(new(new(value, remote), String(entry, "subscription_name"), String(entry, "node")));
+                profiles.Add(new(new(value, remote), String(entry, "subscription_name"), String(entry, "node"),
+                    String(entry, "subscription_id")));
         }
 
         var mode = String(document, "mode");
+        var legacyApps = ReadApps(document, "apps");
+        var presets = Entries(document, "presets").Select(ReadPreset).OfType<AppPreset>().ToArray();
+        var currentPresetId = String(document, "current_preset_id");
+        if (presets.Length > 0 && !presets.Any(preset => preset.Id == currentPresetId))
+            currentPresetId = presets[0].Id;
         var settings = new Settings
         {
             Mihomo = String(document, "mihomo"),
@@ -86,11 +100,9 @@ public sealed class SettingsStore(string? localAppData = null)
             AutoRecoverEgress = Bool(document, "auto_recover_egress"),
             NotifyEgressDrop = Bool(document, "notify_egress_drop", true),
             MinimizeToTray = Bool(document, "minimize_to_tray", true),
-            Apps = Entries(document, "apps").Select(app => new AppProfile(String(app, "name"), String(app, "path"),
-                String(app, "directory"), String(app, "arguments"), String(app, "method") is "env" or "chromium" ?
-                String(app, "method") : "auto", Bool(app, "selected", true),
-                Bool(app, "match_folder"), Bool(app, "chromium")))
-                .Where(app => app.Path.Length > 0).DistinctBy(app => app.Path, StringComparer.OrdinalIgnoreCase).ToArray(),
+            Apps = presets.Length > 0 ? presets.First(p => p.Id == currentPresetId).Apps : legacyApps,
+            Presets = presets,
+            CurrentPresetId = currentPresetId.Length > 0 ? currentPresetId : "default",
             SubnetRules = Entries(document, "subnet_rules").Select(ReadRule).OfType<SubnetRule>().ToArray()
         };
         if (profiles.Count > 0) settings = settings.WithProfiles(profiles);
@@ -105,7 +117,12 @@ public sealed class SettingsStore(string? localAppData = null)
         var others = new JsonArray();
         foreach (var profile in settings.OtherSubscriptions)
         {
-            var entry = new JsonObject { ["subscription_name"] = profile.Name, ["node"] = profile.Node };
+            var entry = new JsonObject
+            {
+                ["subscription_name"] = profile.Name,
+                ["subscription_id"] = profile.Id,
+                ["node"] = profile.Node
+            };
             WriteSource(entry, profile.Source);
             others.Add(entry);
         }
@@ -133,6 +150,45 @@ public sealed class SettingsStore(string? localAppData = null)
 
     private static bool Bool(JsonObject? objectNode, string key, bool fallback = false) =>
         objectNode?[key] is JsonValue value && value.TryGetValue<bool>(out var result) ? result : fallback;
+
+    private static int Int(JsonObject? objectNode, string key, int fallback) =>
+        objectNode?[key] is JsonValue value && value.TryGetValue<int>(out var result) ? result : fallback;
+
+    private static AppProfile[] ReadApps(JsonObject parent, string key) =>
+        Entries(parent, key).Select(app => new AppProfile(String(app, "name"), String(app, "path"),
+            String(app, "directory"), String(app, "arguments"), String(app, "method") is "env" or "chromium" ?
+            String(app, "method") : "auto", Bool(app, "selected", true),
+            Bool(app, "match_folder"), Bool(app, "chromium"), String(app, "route_group_id"),
+            app["route_node"] is JsonObject node ? new StrategyMember(String(node, "subscription_id"), String(node, "node_name")) : null))
+            .Where(app => app.Path.Length > 0).DistinctBy(app => app.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    private static AppPreset? ReadPreset(JsonObject item)
+    {
+        var id = String(item, "id");
+        var name = String(item, "name");
+        if (name.Length == 0) return null;
+        var groups = Entries(item, "groups").Select(ReadGroup).OfType<StrategyGroup>().ToArray();
+        var selectedGroup = String(item, "selected_group_id");
+        if (selectedGroup.Length > 0 && !groups.Any(g => g.Id == selectedGroup)) selectedGroup = "";
+        return new(id.Length > 0 ? id : Guid.NewGuid().ToString("N"), name, ReadApps(item, "apps"), groups, selectedGroup);
+    }
+
+    private static StrategyGroup? ReadGroup(JsonObject item)
+    {
+        var id = String(item, "id");
+        var name = String(item, "name");
+        if (name.Length == 0) return null;
+        var mode = String(item, "mode");
+        var members = Entries(item, "members")
+            .Select(m => new StrategyMember(String(m, "subscription_id"), String(m, "node_name")))
+            .Where(m => m.SubscriptionId.Length > 0 && m.NodeName.Length > 0)
+            .Distinct()
+            .ToArray();
+        var interval = Math.Clamp(Int(item, "interval", 60), 15, 600);
+        var tolerance = Math.Clamp(Int(item, "tolerance", 150), 0, 2000);
+        return new(id.Length > 0 ? id : Guid.NewGuid().ToString("N"), name,
+            StrategyMode.Known(mode) ? mode : StrategyMode.Fallback, members, interval, tolerance);
+    }
 
     private static SubnetRule? ReadRule(JsonObject rule)
     {

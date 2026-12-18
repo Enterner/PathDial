@@ -1,0 +1,165 @@
+package io.pathdial.android;
+
+import android.app.Activity;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.util.TypedValue;
+import android.view.*;
+import android.widget.*;
+import static android.view.ViewGroup.LayoutParams.*;
+
+abstract class Design extends Activity {
+    static final int BG = 0xff0b1019, PANEL = 0xff151e2c, INSET = 0xff1d293a,
+            TEXT = 0xfff1f6ff, SUB = 0xff9daec3, MINT = 0xff5ee3bf, LINE = 0xff273344,
+            ACTIVE = 0xff13302f, WARN = 0xffffaf89, FAINT = 0xff69829d;
+    int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    void pad(View v, int h, int y) { v.setPadding(dp(h), dp(y), dp(h), dp(y)); }
+    GradientDrawable shape(int fill, int radius, int stroke) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(fill);
+        bg.setCornerRadius(dp(radius));
+        if (stroke != 0) bg.setStroke(dp(1), stroke);
+        return bg;
+    }
+    void click(View v, Runnable action) {
+        v.setOnClickListener(t -> action.run());
+        v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x2affffff),
+                null, shape(Color.WHITE, 14, 0)));
+    }
+    LinearLayout box(boolean row) {
+        LinearLayout view = new LinearLayout(this);
+        view.setOrientation(row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        return view;
+    }
+    LinearLayout card(boolean row, boolean active) {
+        LinearLayout view = box(row);
+        view.setBackground(shape(active ? ACTIVE : PANEL, 17, active ? 0xff2c7768 : LINE));
+        pad(view, 16, 15);
+        return view;
+    }
+    void add(LinearLayout parent, View v, int top) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
+        lp.topMargin = dp(top);
+        parent.addView(v, lp);
+    }
+    void flex(LinearLayout row, View v) {
+        row.addView(v, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+    }
+    void gap(LinearLayout row, int width) { row.addView(new Space(this), dp(width), 1); }
+    TextView label(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        return t;
+    }
+    TextView line(String s, int sp, int color, boolean bold) {
+        TextView t = label(s, sp, color, bold);
+        t.setSingleLine();
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return t;
+    }
+    TextView action(String s, boolean primary, Runnable callback) {
+        TextView v = label(s, 14, primary ? BG : MINT, true);
+        v.setGravity(Gravity.CENTER);
+        v.setMinHeight(dp(44));
+        pad(v, 13, 9);
+        v.setBackground(shape(primary ? MINT : INSET, 13, 0));
+        click(v, callback);
+        return v;
+    }
+    EditText input(String hint) {
+        EditText t = new EditText(this);
+        t.setHint(hint);
+        t.setTextColor(TEXT);
+        t.setHintTextColor(SUB);
+        t.setTextSize(15);
+        t.setSingleLine();
+        t.setBackground(shape(INSET, 13, LINE));
+        t.setMinHeight(dp(48));
+        pad(t, 14, 10);
+        return t;
+    }
+
+    // Paths use a 24 dp viewport and identical stroke weights across the navigation bar.
+    View glyph(int index, int color) {
+        return new View(this) {
+            @Override protected void onDraw(Canvas c) {
+                c.scale(getWidth()/24f, getHeight()/24f);
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeJoin(Paint.Join.ROUND);
+                p.setStrokeWidth(1.85f);
+                p.setColor(color);
+                switch (index) {
+                    case 0:
+                        c.drawArc(3,3,21,21,-50,280,false,p);
+                        c.drawLine(12,2,12,11,p);
+                        break;
+                    case 1:
+                        for (int i = 0; i < 4; i++) c.drawLine(4+5*i,20,4+5*i,16-4*i,p);
+                        break;
+                    case 2:
+                        for (int i : new int[]{3,14}) for (int j : new int[]{3,14})
+                            c.drawRoundRect(i,j,i+7,j+7,2,2,p);
+                        break;
+                    case 3:
+                        c.drawRoundRect(3,6,21,21,3,3,p);
+                        c.drawLine(6,2,18,2,p);
+                        c.drawLine(8,11,16,11,p);
+                        c.drawLine(8,16,13,16,p);
+                        break;
+                    case 4:
+                        if (!isSelected()) break;
+                        c.drawLine(6,12,10,16,p);
+                        c.drawLine(10,16,18,7,p);
+                        break;
+                    case 5:
+                        c.drawLine(9,6,15,12,p);
+                        c.drawLine(15,12,9,18,p);
+                }
+            }
+        };
+    }
+
+    View power(boolean online, String text, Runnable tap) {
+        LinearLayout ring = new LinearLayout(this) {
+            @Override protected void dispatchDraw(Canvas c) {
+                float cx = getWidth()/2f, cy = getHeight()/2f;
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setShader(new RadialGradient(cx, cy, dp(100), online ? 0x8858edc9 : 0x4434c8ba,
+                        0x00142837, Shader.TileMode.CLAMP));
+                c.drawCircle(cx, cy, dp(100), p);
+                p.setShader(null);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(1));
+                p.setColor(online ? 0x554be5bd : 0x334be5bd);
+                c.drawCircle(cx, cy, dp(74), p);
+                p.setColor(online ? 0x334be5bd : 0x194be5bd);
+                c.drawCircle(cx, cy, dp(85), p);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(online ? MINT : 0xff163635);
+                c.drawCircle(cx, cy, dp(61), p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setColor(MINT);
+                p.setStrokeWidth(dp(2));
+                c.drawCircle(cx, cy, dp(61), p);
+                super.dispatchDraw(c);
+            }
+        };
+        ring.setOrientation(LinearLayout.VERTICAL);
+        ring.setGravity(Gravity.CENTER);
+        ring.setMinimumHeight(dp(188));
+        int color = online ? BG : MINT;
+        ring.addView(glyph(0, color), dp(40), dp(40));
+        TextView title = label(text, 15, color, true);
+        title.setGravity(Gravity.CENTER);
+        add(ring, title, 7);
+        ring.setOnClickListener(v -> tap.run());
+        return ring;
+    }
+}

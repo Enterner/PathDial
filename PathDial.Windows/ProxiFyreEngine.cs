@@ -25,9 +25,10 @@ internal sealed class ProxiFyreEngine : ITakeover
     private readonly HashSet<string> forbidden;
     private readonly ProxiFyreConfig config;
     private readonly AppTrees trees = new();
-    private readonly HashSet<string> helpers = new(ProcessCatalog.Paths);
+    private readonly Dictionary<string, string> helpers = new(ProcessCatalog.Paths);
     private AppProfile[] previous = [];
-    private string[] entries = [];
+    internal sealed record Rule(string Path, int Port);
+    private Rule[] entries = [];
     private Process? child;
     private WindowsJob? job;
 
@@ -48,8 +49,12 @@ internal sealed class ProxiFyreEngine : ITakeover
         return match.Success ? match.Groups[1].Value + match.Groups[2].Value + "_" : null;
     }
 
-    public async Task<EngineStatus> UpdateAsync(IReadOnlyList<AppProfile> apps, CancellationToken cancellation)
+    public Task<EngineStatus> UpdateAsync(IReadOnlyList<AppProfile> apps, CancellationToken cancellation) =>
+        UpdateProfilesAsync(apps, cancellation);
+
+    public async Task<EngineStatus> UpdateProfilesAsync(IReadOnlyList<AppProfile> profiles, CancellationToken cancellation)
     {
+        var apps = profiles.Where(app => app.Selected).ToArray();
         var current = ProcessCatalog.Validate(apps, forbidden, packages: true);
         var changed = !previous.SequenceEqual(current);
         if (changed) { helpers.Clear(); trees.Reset(); }
@@ -62,11 +67,24 @@ internal sealed class ProxiFyreEngine : ITakeover
                 !ProcessCatalog.IsSystem(process.Path) && !GenericHelpers.Contains(Path.GetFileName(process.Path)) &&
                 process.Path.StartsWith(directory.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) &&
                 !forbidden.Contains(process.Path))
-                helpers.Add(process.Path);
+                helpers[process.Path] = root;
         }
-        var next = current.Select(EntryFor).Concat(helpers.Order(ProcessCatalog.Paths))
-            .Distinct(ProcessCatalog.Paths).ToArray();
-        if (!entries.SequenceEqual(next, ProcessCatalog.Paths) || next.Length > 0 && child?.HasExited != false)
+        var ports = current.ToDictionary(a => a.Path, core.PortFor, ProcessCatalog.Paths);
+        var next = current.Select(a => new Rule(EntryFor(a), ports[a.Path]))
+            .Concat(helpers.OrderBy(h => h.Key, ProcessCatalog.Paths).Select(h => new Rule(h.Key, ports[h.Value])))
+            .DistinctBy(r => r.Path, ProcessCatalog.Paths).ToArray();
+        foreach (var app in current)
+            if (next.Any(r => r.Port != ports[app.Path] && app.Path.StartsWith(r.Path, StringComparison.OrdinalIgnoreCase)))
+                throw new PathDialException($"「{app.Name}」与其他应用的目录或包规则重叠，请取消按文件夹匹配。");
+        if (next.Length > 0)
+        {
+            // An explicit off switch takes precedence over directory and helper matches.
+            var excluded = profiles.Where(app => !app.Selected && Path.IsPathFullyQualified(app.Path))
+                .Where(app => next.Any(rule => app.Path.StartsWith(rule.Path, StringComparison.OrdinalIgnoreCase)))
+                .Select(app => new Rule(app.Path, 0)).ToArray();
+            next = [.. next, .. excluded];
+        }
+        if (!entries.SequenceEqual(next) || next.Length > 0 && child?.HasExited != false)
         {
             if (next.Length == 0)
             {
@@ -86,7 +104,7 @@ internal sealed class ProxiFyreEngine : ITakeover
                 try { await RestartAsync(next, cancellation); }
                 catch
                 {
-                    if (entries.Length > 0 && !entries.SequenceEqual(next, ProcessCatalog.Paths))
+                    if (entries.Length > 0 && !entries.SequenceEqual(next))
                     {
                         try { await RestartAsync(entries, CancellationToken.None); }
                         catch { config.Restore(); }
@@ -100,7 +118,7 @@ internal sealed class ProxiFyreEngine : ITakeover
         previous = current;
         var counts = visible.GroupBy(item => item.Root, ProcessCatalog.Paths)
             .ToDictionary(group => group.Key, group => group.Count(), ProcessCatalog.Paths);
-        return new(counts, next.Length == 0 ? "待命 · 添加应用即可接管" : "ProxiFyre 接管中 · TCP / UDP");
+        return new(counts, next.Length == 0 ? "待命 · 打开应用开关即可接管" : "ProxiFyre 接管中 · TCP / UDP");
     }
 
     private string EntryFor(AppProfile app)
@@ -114,18 +132,22 @@ internal sealed class ProxiFyreEngine : ITakeover
             !forbidden.Any(item => item.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) ? folder : app.Path;
     }
 
-    private async Task RestartAsync(string[] rules, CancellationToken cancellation)
-    {
-        await StopChildAsync();
-        config.Apply(JsonSerializer.SerializeToUtf8Bytes(new
+    internal static byte[] SerializeRules(Rule[] rules, string username, string password) =>
+        JsonSerializer.SerializeToUtf8Bytes(new
         {
             logLevel = "Error",
-            proxies = new[] { new
+            excludes = rules.Where(rule => rule.Port == 0).Select(rule => rule.Path).ToArray(),
+            proxies = rules.Where(rule => rule.Port != 0).GroupBy(rule => rule.Port).Select(group => new
             {
-                appNames = rules, socks5ProxyEndpoint = $"127.0.0.1:{core.Port}",
-                supportedProtocols = new[] { "TCP", "UDP" }, username = core.User, password = core.Password
-            } }
-        }));
+                appNames = group.Select(rule => rule.Path).ToArray(), socks5ProxyEndpoint = $"127.0.0.1:{group.Key}",
+                supportedProtocols = new[] { "TCP", "UDP" }, username, password
+            }).ToArray()
+        });
+
+    private async Task RestartAsync(Rule[] rules, CancellationToken cancellation)
+    {
+        await StopChildAsync();
+        config.Apply(SerializeRules(rules, core.User, core.Password));
         try
         {
             job = new();

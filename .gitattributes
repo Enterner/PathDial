@@ -1,1 +1,3 @@
 * text=auto
+*.apk binary
+*.zip binary

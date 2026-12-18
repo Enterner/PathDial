@@ -14,11 +14,13 @@ public abstract class Bindable : INotifyPropertyChanged
     protected void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
 }
 
-public sealed class NodeRow(Node node) : Bindable
+public sealed class NodeRow(Node node, string? groupId = null, string? subtitle = null) : Bindable
 {
     public Node Node { get; } = node;
+    public string? GroupId { get; } = groupId;
+    public bool IsGroup => GroupId is not null;
     public string Name => Node.Name;
-    public string Protocol => Node.Provider is null ? Node.Protocol : $"{Node.Protocol} · {Node.Provider}";
+    public string Protocol => subtitle ?? (Node.Provider is null ? Node.Protocol : $"{Node.Protocol} · {Node.Provider}");
     private bool selected;
     private string delay = "未测速";
 
@@ -32,6 +34,39 @@ public sealed class NodeRow(Node node) : Bindable
     {
         get => delay;
         set { if (delay != value) { delay = value; Changed(); } }
+    }
+}
+
+public sealed class StrategyGroupRow(StrategyGroup group) : Bindable
+{
+    public StrategyGroup Group { get; private set; } = group;
+    public string Id => Group.Id;
+    public string Name => Group.Name;
+    public string ModeLabel => StrategyMode.Label(Group.Mode);
+    public int MemberCount => Group.Members.Count;
+    private bool selected;
+    private string summary = "";
+
+    public bool Selected
+    {
+        get => selected;
+        set { if (selected != value) { selected = value; Changed(); } }
+    }
+
+    public string Summary
+    {
+        get => summary;
+        set { if (summary != value) { summary = value; Changed(); } }
+    }
+
+    internal void Update(StrategyGroup value, bool isSelected, string liveSummary)
+    {
+        Group = value;
+        Changed(nameof(Name));
+        Changed(nameof(ModeLabel));
+        Changed(nameof(MemberCount));
+        Selected = isSelected;
+        Summary = liveSummary;
     }
 }
 
@@ -81,7 +116,7 @@ public sealed class RuleRow(SubnetRule rule, Action<RuleRow, bool> toggle) : Bin
 
 public sealed record Choice(string Key, string Name);
 
-public sealed class SubscriptionRow(SubscriptionProfile profile, bool current, DateTime? updated)
+public sealed class SubscriptionRow(SubscriptionProfile profile, bool current, DateTime? updated, SubscriptionUsage? usage = null)
 {
     internal SubscriptionProfile Profile => profile;
     public bool Current => current;
@@ -93,6 +128,8 @@ public sealed class SubscriptionRow(SubscriptionProfile profile, bool current, D
         ? (profile.Name.Length > 0 ? Location : "远程订阅") +
             (updated is { } time ? $" · 更新于 {time:yyyy-MM-dd HH:mm}" : " · 尚未缓存")
         : profile.Source.Value;
+    public string UsageText => usage?.Summary() ?? "";
+    public bool HasUsage => UsageText.Length > 0;
 }
 
 internal sealed class Command(Func<Task> run, Func<bool>? enabled = null) : ICommand
@@ -132,6 +169,8 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     private IReadOnlyList<NodeRow> filteredNodes = [];
     private IReadOnlyList<Choice> adapters = [];
     private NodeRow[] nodes = [];
+    private NodeRow[] dropdownItems = [];
+    private StrategyGroupRow[] strategyGroups = [];
     private Task? pending;
     private Task? tickTask;
 
@@ -170,8 +209,9 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         commands = [ (Command)ToggleCommand, (Command)RecoverCommand, (Command)TestOneCommand, (Command)TestAllCommand,
             (Command)AdapterCommand, (Command)DiagnosticsCommand,
             (Command)ApplySubnetCommand, (Command)ClearSubnetCommand ];
-        foreach (var app in settings.Apps) Apps.Add(new(app, ToggleApp));
+        foreach (var app in settings.ActiveApps) Apps.Add(new(app, ToggleApp));
         foreach (var rule in settings.SubnetRules) Rules.Add(new(rule, ToggleRule));
+        SyncStrategyGroupRows();
         if (demo)
         {
             nodes = Enumerable.Range(1, 1000).Select(index => new NodeRow(new(index == 2
@@ -180,6 +220,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             foreach (var row in nodes) rows.Add(row.Name, row);
             settings = settings with { Node = nodes[0].Name };
             Filter();
+            RebuildDropdownItems();
             ShowSelected();
         }
         SetAdapters([]);
@@ -203,17 +244,65 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     ];
     public IReadOnlyList<Choice> Adapters => adapters;
     public IReadOnlyList<NodeRow> Nodes => nodes;
+    public IReadOnlyList<NodeRow> DropdownItems => dropdownItems;
     public IReadOnlyList<NodeRow> FilteredNodes => filteredNodes;
-    public NodeRow? SelectedRow => rows.GetValueOrDefault(demo ? settings.Node : session.Selected);
-    public string NodeLabel => SelectedRow?.Name ?? EmptyNodesMessage;
+    public IReadOnlyList<StrategyGroupRow> StrategyGroups => strategyGroups;
+    public bool HasStrategyGroups => strategyGroups.Length > 0;
+    public bool HasOtherPresetGroups => settings.EffectivePresets.Any(p => p.Id != settings.ActivePreset.Id && p.Groups.Count > 0);
+    public IReadOnlyList<Choice> Presets => settings.EffectivePresets.Select(p => new Choice(p.Id, p.Name)).ToArray();
+    public string ActivePresetName => settings.ActivePreset.Name;
+    public string CurrentPresetId
+    {
+        get => settings.ActivePreset.Id;
+        set
+        {
+            if (!closing && !busy && value is not null && value != settings.ActivePreset.Id)
+                _ = SwitchPresetAsync(value);
+        }
+    }
+    public string ActiveGroupId => demo ? settings.ActiveGroupId : session.SelectedGroupId;
+    public NodeRow? SelectedRow => ActiveGroupId.Length > 0 ? null : rows.GetValueOrDefault(demo ? settings.Node : session.Selected);
+    public NodeRow? SelectedDropdownRow => ActiveGroupId.Length > 0
+        ? dropdownItems.FirstOrDefault(item => item.GroupId == ActiveGroupId)
+        : SelectedRow;
+    public string NodeLabel
+    {
+        get
+        {
+            if (ActiveGroupId.Length > 0 && settings.ActiveGroups.FirstOrDefault(g => g.Id == ActiveGroupId) is { } group)
+            {
+                if (!demo && session.GroupStatuses.TryGetValue(group.Id, out var st) && st.ActiveNodeName.Length > 0)
+                    return $"{group.Name} → {st.ActiveNodeName}";
+                return group.Name;
+            }
+            return SelectedRow?.Name ?? EmptyNodesMessage;
+        }
+    }
     public string EmptyNodesMessage => settings.Subscription is null ? "在「网络与设置」中添加订阅" :
         busy ? "正在加载节点…" : "订阅已保存，可在「网络与设置」中刷新";
-    public string CurrentDelay => SelectedRow?.Delay ?? "—";
-    public bool HasNodes => nodes.Length > 0;
+    public string CurrentDelay
+    {
+        get
+        {
+            if (ActiveGroupId.Length > 0)
+            {
+                if (!demo && session.GroupStatuses.TryGetValue(ActiveGroupId, out var st) && st.Delay is int ms)
+                    return $"{ms} ms";
+                return "—";
+            }
+            return SelectedRow?.Delay ?? "—";
+        }
+    }
+    public bool HasNodes => nodes.Length > 0 || strategyGroups.Length > 0;
     public bool IsActive => demo ? demoConnected : session.State is SessionState.Connected or SessionState.Blocked;
     public bool IsBlocked => session.State == SessionState.Blocked;
     public bool CanConfigure => !closing && !busy && !IsActive;
+    public bool CanManageSubscriptions => !closing && !busy;
+    public string AppHint => Mode == EngineMode.Launch && IsActive
+        ? "代理启动模式下，请先断开再调整应用或预设。需要随时开关应用时，可使用 ProxiFyre。"
+        : "新应用默认关闭。关闭代理会保留应用和线路设置，未指定线路时跟随全局。";
     public bool CanEditApps => !closing && !busy && (!IsActive || Mode != EngineMode.Launch);
+    public bool HasNoSubscriptions => settings.Subscription is null;
     public bool LinkOnline => linkOnline;
     public string PowerLabel => IsActive ? "断开代理" : "开启代理";
     public string StateText => demoConnected ? "已连接" : session.State switch
@@ -233,7 +322,9 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public string MihomoPath => settings.Mihomo;
     public string ProxiFyrePath => settings.Proxifyre;
     public IEnumerable<SubscriptionRow> Subscriptions => settings.Profiles.Select(profile =>
-        new SubscriptionRow(profile, profile.Source == settings.Subscription, demo ? null : store.LastUpdated(profile.Source)));
+        new SubscriptionRow(profile, profile.Source == settings.Subscription,
+            demo ? null : store.LastUpdated(profile.Source),
+            demo ? null : store.Usage(profile.Source)));
     public string SubscriptionStatus => settings.Subscription is null
         ? "尚未添加订阅，支持远程 URL、本地 YAML、节点列表与 Base64。"
         : $"已保存 {1 + settings.OtherSubscriptions.Count} 个订阅 · " +
@@ -309,23 +400,39 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
 
     internal Task SaveSubscriptionAsync(SubscriptionProfile profile, SubscriptionProfile? previous = null) => RunAsync(async token =>
     {
-        if (IsActive) return;
         if (settings.Profiles.Any(item => item.Source == profile.Source && item.Source != previous?.Source))
             throw new PathDialException("该订阅已经保存，可以直接选择「使用」或「刷新」。");
-        var profiles = previous is null ? settings.Profiles.Append(profile) :
-            settings.Profiles.Select(item => item.Source == previous.Source ? profile : item);
+        var normalized = profile.Id.Length > 0 ? profile : profile with { Id = previous?.EffectiveId ?? profile.EffectiveId };
+        var profiles = previous is null ? settings.Profiles.Append(normalized) :
+            settings.Profiles.Select(item => item.Source == previous.Source ? normalized : item);
         var next = settings.WithProfiles(profiles);
         var switching = next.Subscription != settings.Subscription;
-        // Persist new addresses before the first network request, even if the server is offline.
         if (!switching || !HasNodes) Persist(next);
         if (switching) await LoadAsync(next, token);
-        else Status = previous is null ? "订阅已保存，点击「使用」切换。" : "订阅已更新。";
-        if (!demo && previous is not null && previous.Source != profile.Source) store.RemoveCache(previous.Source);
+        else
+        {
+            // Also cache newly added remote subscriptions in the background or reload so cross-sub nodes are ready.
+            if (!demo && normalized.Source.Remote && store.LastUpdated(normalized.Source) is null)
+            {
+                try
+                {
+                    Status = "正在缓存新订阅节点…";
+                    await Task.Run(() => store.PrefetchAsync(normalized.Source, token), token);
+                    if (settings.Subscription is not null) await LoadAsync(next, token);
+                }
+                catch { /* Keep saved even if offline */ }
+            }
+            else if (!demo && !normalized.Source.Remote && settings.Subscription is not null)
+            {
+                await LoadAsync(next, token);
+            }
+            Status = previous is null ? "订阅已保存，点击「使用」切换。" : "订阅已更新。";
+        }
+        if (!demo && previous is not null && previous.Source != normalized.Source) store.RemoveCache(previous.Source);
     });
 
     internal Task UseSubscriptionAsync(SubscriptionRow row) => RunAsync(async token =>
     {
-        if (IsActive) return;
         var next = row.Current ? settings : settings.WithProfiles(settings.Profiles.Prepend(row.Profile));
         if (!HasNodes && !row.Current) Persist(next);
         await LoadAsync(next, token, refresh: row.Current);
@@ -333,13 +440,14 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
 
     internal Task RemoveSubscriptionAsync(SubscriptionRow row) => RunAsync(async token =>
     {
-        if (IsActive) return;
         var next = settings.WithProfiles(settings.Profiles.Where(item => item.Source != row.Profile.Source));
+        if (row.Current && next.Subscription is null && IsActive)
+            throw new PathDialException("请先断开代理，再移除最后一个订阅。");
         Persist(next);
-        if (row.Current && !demo) await session.ResetAsync(token);
+        if (row.Current && next.Subscription is null && !demo) await session.ResetAsync(token);
         if (!demo) store.RemoveCache(row.Profile.Source);
         Status = "订阅已移除。";
-        if (row.Current && next.Subscription is not null) await LoadAsync(next, token);
+        if (next.Subscription is not null) await LoadAsync(next, token);
     });
 
     private async Task LoadAsync(Settings requested, CancellationToken cancellation, bool refresh = false)
@@ -404,14 +512,180 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
 
     internal Task ChooseNodeAsync(NodeRow row) => RunAsync(async cancellation =>
     {
+        if (row.GroupId is { } groupId)
+        {
+            await ChooseStrategyGroupCoreAsync(groupId, cancellation);
+            return;
+        }
         if (!demo) await session.SelectAsync(row.Name, cancellation);
-        Persist(settings with { Node = row.Name });
+        Persist(settings.WithActivePreset(p => p with { SelectedGroupId = "" }) with { Node = row.Name });
         Status = $"已选择 {row.Name}";
     });
 
+    internal Task ChooseStrategyGroupAsync(StrategyGroupRow row) => RunAsync(async cancellation =>
+        await ChooseStrategyGroupCoreAsync(row.Id, cancellation));
+
+    private async Task ChooseStrategyGroupCoreAsync(string groupId, CancellationToken cancellation)
+    {
+        var group = settings.ActiveGroups.FirstOrDefault(g => g.Id == groupId)
+            ?? throw new PathDialException("未找到该策略组。");
+        if (!demo) await session.SelectGroupAsync(groupId, cancellation);
+        Persist(settings.WithActivePreset(p => p with { SelectedGroupId = groupId }));
+        Status = $"已切换到策略组「{group.Name}」";
+    }
+
+    internal IReadOnlyList<SubscriptionProfile> AllSubscriptionProfiles => settings.Profiles.ToArray();
+
+    internal IReadOnlyList<Node> AllAvailableNodes => demo
+        ? nodes.Select(r => r.Node).ToArray()
+        : session.AllNodes;
+
+    internal IReadOnlyList<(string PresetName, StrategyGroup Group)> OtherPresetGroups =>
+        settings.EffectivePresets
+            .Where(p => p.Id != settings.ActivePreset.Id)
+            .SelectMany(p => p.Groups.Select(g => (p.Name, g)))
+            .ToArray();
+
+    internal IReadOnlyList<AppPreset> AllPresets => settings.EffectivePresets;
+
+    internal string SubscriptionTitle(string subId)
+    {
+        var profile = settings.Profiles.FirstOrDefault(p => p.EffectiveId == subId);
+        if (profile is null) return "未知订阅";
+        if (profile.Name.Length > 0) return profile.Name;
+        return !profile.Source.Remote ? Path.GetFileName(profile.Source.Value) :
+            Subscription.TryWebUri(profile.Source.Value, out var uri) ? uri.Host : "远程订阅";
+    }
+
+    internal Task SaveStrategyGroupAsync(StrategyGroup? previous, StrategyGroup updated) => RunAsync(async token =>
+    {
+        var nextSettings = settings.WithActivePreset(preset =>
+        {
+            var list = preset.Groups.ToList();
+            var idx = previous is null ? -1 : list.FindIndex(g => g.Id == previous.Id);
+            if (idx >= 0) list[idx] = updated;
+            else list.Add(updated);
+            return preset with { Groups = list };
+        });
+        Persist(nextSettings);
+        if (!demo && settings.Subscription is not null)
+            await LoadAsync(nextSettings, token);
+        Status = previous is null ? $"已创建策略组「{updated.Name}」。" : $"策略组「{updated.Name}」已更新。";
+    });
+
+    internal Task ImportStrategyGroupAsync(StrategyGroup source) => RunAsync(async token =>
+    {
+        var copy = source with { Id = Guid.NewGuid().ToString("N") };
+        var existingNames = settings.ActiveGroups.Select(g => g.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (existingNames.Contains(copy.Name))
+        {
+            var baseName = copy.Name;
+            for (var i = 2; ; i++)
+            {
+                var candidate = $"{baseName} ({i})";
+                if (!existingNames.Contains(candidate)) { copy = copy with { Name = candidate }; break; }
+            }
+        }
+        var nextSettings = settings.WithActivePreset(preset => preset with { Groups = [.. preset.Groups, copy] });
+        Persist(nextSettings);
+        if (!demo && settings.Subscription is not null)
+            await LoadAsync(nextSettings, token);
+        Status = $"已将策略组「{copy.Name}」复制到当前预设。";
+    });
+
+    internal Task DeleteStrategyGroupAsync(StrategyGroupRow row) => RunAsync(async token =>
+    {
+        var nextSettings = settings.WithActivePreset(preset => preset with
+        {
+            Groups = preset.Groups.Where(g => g.Id != row.Id).ToArray(),
+            SelectedGroupId = preset.SelectedGroupId == row.Id ? "" : preset.SelectedGroupId
+        });
+        Persist(nextSettings);
+        if (!demo && settings.Subscription is not null)
+            await LoadAsync(nextSettings, token);
+        Status = $"已删除策略组「{row.Name}」。";
+    });
+
+    internal Task SwitchPresetAsync(string presetId) => RunAsync(async token =>
+    {
+        if (presetId == settings.ActivePreset.Id) return;
+        var next = settings.WithPresets(settings.EffectivePresets, presetId);
+        Persist(next);
+        SyncAppsCollection();
+        if (!demo && settings.Subscription is not null)
+            await LoadAsync(next, token);
+        if (!demo && IsActive && Mode != EngineMode.Launch)
+            await Task.Run(() => session.UpdateAppsAsync(next, token), token);
+        Status = $"已切换到预设「{next.ActivePreset.Name}」。";
+    });
+
+    internal Task CreatePresetAsync(string name, bool copyCurrent, bool switchNow) => RunAsync(async token =>
+    {
+        var trimmed = name.Trim();
+        if (trimmed.Length == 0) throw new PathDialException("请输入预设名称。");
+        var cur = settings.ActivePreset;
+        var copies = cur.Groups.ToDictionary(g => g.Id, g => g with { Id = Guid.NewGuid().ToString("N") });
+        var created = new AppPreset(
+            Guid.NewGuid().ToString("N"),
+            trimmed,
+            copyCurrent ? cur.Apps.Select(app => copies.TryGetValue(app.RouteGroupId, out var group)
+                ? app with { RouteGroupId = group.Id } : app).ToArray() : [],
+            copyCurrent ? copies.Values.ToArray() : [],
+            "");
+        var list = settings.EffectivePresets.Append(created).ToArray();
+        var targetId = switchNow ? created.Id : cur.Id;
+        var next = settings.WithPresets(list, targetId);
+        Persist(next);
+        if (switchNow)
+        {
+            SyncAppsCollection();
+            if (!demo && settings.Subscription is not null)
+                await LoadAsync(next, token);
+            if (!demo && IsActive && Mode != EngineMode.Launch)
+                await Task.Run(() => session.UpdateAppsAsync(next, token), token);
+        }
+        Status = switchNow ? $"已创建并切换到预设「{trimmed}」。" : $"已创建预设「{trimmed}」。";
+    });
+
+    internal Task RenamePresetAsync(string presetId, string newName) => RunAsync(_ =>
+    {
+        var trimmed = newName.Trim();
+        if (trimmed.Length == 0) throw new PathDialException("请输入预设名称。");
+        var list = settings.EffectivePresets.Select(p => p.Id == presetId ? p with { Name = trimmed } : p).ToArray();
+        Persist(settings.WithPresets(list, settings.ActivePreset.Id));
+        Status = $"预设已重命名为「{trimmed}」。";
+        return Task.CompletedTask;
+    });
+
+    internal Task DeletePresetAsync(string presetId) => RunAsync(async token =>
+    {
+        var currentList = settings.EffectivePresets;
+        if (currentList.Count <= 1) throw new PathDialException("至少保留一个预设。");
+        var remaining = currentList.Where(p => p.Id != presetId).ToArray();
+        var switched = presetId == settings.ActivePreset.Id;
+        var nextId = switched ? remaining[0].Id : settings.ActivePreset.Id;
+        var next = settings.WithPresets(remaining, nextId);
+        Persist(next);
+        if (switched)
+        {
+            SyncAppsCollection();
+            if (!demo && settings.Subscription is not null)
+                await LoadAsync(next, token);
+            if (!demo && IsActive && Mode != EngineMode.Launch)
+                await Task.Run(() => session.UpdateAppsAsync(next, token), token);
+        }
+        Status = "预设已删除。";
+    });
+
+    private void SyncAppsCollection()
+    {
+        Apps.Clear();
+        foreach (var app in settings.ActiveApps) Apps.Add(new(app, ToggleApp));
+    }
+
     internal void ScheduleLatency(IEnumerable<NodeRow> visible, bool enabled)
     {
-        var viewport = visible.ToArray();
+        var viewport = visible.Where(row => !row.IsGroup).ToArray();
         var current = DashboardVisible || viewport.Contains(SelectedRow) ? SelectedRow?.Node : null;
         scheduler.Schedule(current, viewport.Select(row => row.Node),
             enabled && !closing && !busy && !IsBlocked && LinkOnline && (DashboardVisible || NodesVisible));
@@ -537,12 +811,17 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
 
     internal Task SaveAppAsync(AppRow? edit, AppProfile? profile) => RunAsync(async cancellation =>
     {
-        var next = settings.Apps.Where(app => edit is null ||
+        var nextApps = settings.ActiveApps.Where(app => edit is null ||
             !string.Equals(app.Path, edit.Path, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (profile is not null && next.Any(app => string.Equals(app.Path, profile.Path, StringComparison.OrdinalIgnoreCase)))
+        if (profile is not null && nextApps.Any(app => string.Equals(app.Path, profile.Path, StringComparison.OrdinalIgnoreCase)))
             throw new PathDialException("该应用已在列表中。");
-        if (profile is not null) next.Add(profile);
-        var updated = settings with { Apps = next };
+        if (profile is not null)
+        {
+            var index = edit is null ? -1 : Apps.IndexOf(edit);
+            if (index < 0) nextApps.Add(profile);
+            else nextApps.Insert(index, profile);
+        }
+        var updated = settings.WithActivePreset(p => p with { Apps = nextApps });
         if (!demo && IsActive) await Task.Run(() => session.UpdateAppsAsync(updated, cancellation), cancellation);
         try { Persist(updated); }
         catch
@@ -553,7 +832,8 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         if (edit is not null && profile is not null) edit.Set(profile);
         else if (edit is not null) Apps.Remove(edit);
         else if (profile is not null) Apps.Add(new(profile, ToggleApp));
-        Status = "应用选择已更新。";
+        Status = profile is null ? "应用已移除。" : edit is null ? "已添加应用，打开开关即可启用代理。" :
+            profile.Selected ? "已保存应用代理设置。" : "已保存应用设置，代理已关闭。";
     });
 
     private void ToggleApp(AppRow row, bool chosen)
@@ -616,6 +896,60 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         foreach (var row in nodes) rows.Add(row.Name, row);
         Changed(nameof(Nodes));
         Filter();
+        SyncStrategyGroupRows();
+        RebuildDropdownItems();
+    }
+
+    private void SyncStrategyGroupRows()
+    {
+        var activeId = ActiveGroupId;
+        var groups = settings.ActiveGroups;
+        var next = new StrategyGroupRow[groups.Count];
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var g = groups[i];
+            var existing = strategyGroups.FirstOrDefault(r => r.Id == g.Id) ?? new StrategyGroupRow(g);
+            var summary = FormatGroupSummary(g);
+            existing.Update(g, g.Id == activeId, summary);
+            next[i] = existing;
+        }
+        strategyGroups = next;
+        Changed(nameof(StrategyGroups));
+        Changed(nameof(HasStrategyGroups));
+        Changed(nameof(HasOtherPresetGroups));
+    }
+
+    private string FormatGroupSummary(StrategyGroup group)
+    {
+        var baseInfo = $"{StrategyMode.Label(group.Mode)} · {group.Members.Count} 个节点";
+        if (!demo && session.GroupStatuses.TryGetValue(group.Id, out var st) && st.ActiveNodeName.Length > 0)
+        {
+            var subTitle = SubscriptionTitle(st.ActiveSubscriptionId);
+            var delayText = st.Delay is int ms ? $" · {ms} ms" : "";
+            return $"{baseInfo} · 当前：{subTitle} / {st.ActiveNodeName}{delayText}";
+        }
+        return baseInfo + (group.Members.Count == 0 ? " · 请添加节点" : " · 待探活");
+    }
+
+    private void RebuildDropdownItems()
+    {
+        var items = new List<NodeRow>();
+        var activeGroupId = ActiveGroupId;
+        foreach (var group in settings.ActiveGroups)
+        {
+            var sub = FormatGroupSummary(group);
+            var row = new NodeRow(new Node(group.Name, StrategyMode.Label(group.Mode)), group.Id, sub)
+            {
+                Selected = group.Id == activeGroupId,
+                Delay = !demo && session.GroupStatuses.TryGetValue(group.Id, out var st) && st.Delay is int ms
+                    ? $"{ms} ms" : "策略组"
+            };
+            items.Add(row);
+        }
+        items.AddRange(nodes);
+        dropdownItems = items.ToArray();
+        Changed(nameof(DropdownItems));
+        Changed(nameof(SelectedDropdownRow));
     }
 
     private void Filter()
@@ -629,27 +963,49 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     private void ShowSelected()
     {
         var selected = SelectedRow;
-        if (selected == visualSelection) return;
-        if (visualSelection is not null) visualSelection.Selected = false;
-        visualSelection = selected;
-        if (selected is not null) selected.Selected = true;
-        Changed(nameof(SelectedRow)); Changed(nameof(NodeLabel)); Changed(nameof(CurrentDelay));
+        if (selected != visualSelection)
+        {
+            if (visualSelection is not null) visualSelection.Selected = false;
+            visualSelection = selected;
+            if (selected is not null) selected.Selected = true;
+        }
+        Changed(nameof(SelectedRow)); Changed(nameof(SelectedDropdownRow));
+        Changed(nameof(NodeLabel)); Changed(nameof(CurrentDelay));
     }
 
     private void RefreshState()
     {
-        foreach (var property in new[] { nameof(CanConfigure), nameof(CanEditApps), nameof(PowerLabel), nameof(IsBlocked),
+        SyncStrategyGroupRows();
+        RebuildDropdownItems();
+        foreach (var property in new[] { nameof(CanConfigure), nameof(CanManageSubscriptions), nameof(CanEditApps), nameof(AppHint),
+            nameof(HasNoSubscriptions), nameof(PowerLabel), nameof(IsBlocked), nameof(Presets), nameof(CurrentPresetId),
+            nameof(ActivePresetName), nameof(ActiveGroupId),
             nameof(IsActive), nameof(StateText), nameof(EngineMessage), nameof(Outlet), nameof(Mode), nameof(Egress),
-            nameof(HasNodes), nameof(NodeLabel), nameof(EmptyNodesMessage), nameof(SubscriptionStatus),
-            nameof(MihomoPath), nameof(ProxiFyrePath), nameof(ProbeUrl),
+            nameof(HasNodes), nameof(NodeLabel), nameof(CurrentDelay), nameof(EmptyNodesMessage), nameof(SubscriptionStatus),
+            nameof(Subscriptions), nameof(MihomoPath), nameof(ProxiFyrePath), nameof(ProbeUrl),
             nameof(ConnectionCount), nameof(Upload), nameof(Download), nameof(AutoRecover), nameof(NotifyDrop),
             nameof(MinimizeToTray) }) Changed(property);
         ShowSelected();
         foreach (var row in Apps)
         {
             var count = session.EngineStatus.Counts.GetValueOrDefault(row.Path);
-            row.Status = !row.Chosen ? "未选中" : IsBlocked ? "已阻断" : !IsActive ? "未接管" :
+            var state = !row.Chosen ? "代理已关闭" : IsBlocked ? "已阻断" : !IsActive ? "已开启 · 等待连接" :
                 count == 0 ? "待命 · 0 个进程" : $"已接管 · {count} 个进程";
+            var route = "跟随全局";
+            if (row.App.RouteGroupId.Length > 0)
+            {
+                var group = settings.ActiveGroups.FirstOrDefault(g => g.Id == row.App.RouteGroupId);
+                route = group == null ? "策略组已移除" : $"策略组 · {group.Name}";
+                if (group == null || (!demo && HasNodes && !session.GroupStatuses.ContainsKey(group.Id)))
+                    route += "（不可用，已阻断该线路）";
+            }
+            else if (row.App.RouteNode is { } target)
+            {
+                route = $"{SubscriptionTitle(target.SubscriptionId)} / {target.NodeName}";
+                if (HasNodes && !AllAvailableNodes.Any(n => n.SubscriptionId == target.SubscriptionId && n.Name == target.NodeName))
+                    route += "（不可用，已阻断该线路）";
+            }
+            row.Status = $"{state}  ·  {route}";
         }
         foreach (var command in commands) command.Refresh();
     }

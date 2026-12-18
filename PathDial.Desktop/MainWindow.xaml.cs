@@ -27,6 +27,7 @@ public partial class MainWindow : FluentWindow
     private bool deliberateExit;
     private bool canClose;
     private bool returnFocus;
+    private long popupClosedAt;
 
     internal MainWindow(ViewModel model, bool demo)
     {
@@ -181,7 +182,7 @@ public partial class MainWindow : FluentWindow
     {
         var selected = Browse("选择代理应用", "可执行程序|*.exe");
         if (selected is not null)
-            await model.SaveAppAsync(null, new(Path.GetFileNameWithoutExtension(selected), selected));
+            await model.SaveAppAsync(null, new(Path.GetFileNameWithoutExtension(selected), selected, Selected: false));
     }
 
     private async void OnRunningApp(object sender, RoutedEventArgs args)
@@ -189,7 +190,14 @@ public partial class MainWindow : FluentWindow
         var apps = await Task.Run(ProcessCatalog.Apps);
         if (deliberateExit) return;
         var selected = Editors.ChooseRunning(this, apps);
-        if (selected is not null) await model.SaveAppAsync(null, new(selected.Name, selected.Path));
+        if (selected is not null) await model.SaveAppAsync(null, new(selected.Name, selected.Path, Selected: false));
+    }
+
+    private async void OnAppRoute(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { Tag: AppRow row } &&
+            Editors.PickAppRoute(this, row.App, model) is { } app && app != row.App)
+            await model.SaveAppAsync(row, app);
     }
 
     private async void OnEditApp(object sender, RoutedEventArgs args)
@@ -220,6 +228,67 @@ public partial class MainWindow : FluentWindow
         if (sender is FrameworkElement { Tag: RuleRow row }) await model.SaveRuleAsync(row, null);
     }
 
+    private async void OnManagePresets(object sender, RoutedEventArgs args)
+    {
+        var action = Editors.ManagePresets(this, model.AllPresets, model.CurrentPresetId);
+        if (action is null) return;
+        switch (action.Value.Action)
+        {
+            case "switch": await model.SwitchPresetAsync(action.Value.Id); break;
+            case "create": await model.CreatePresetAsync(action.Value.Name, action.Value.CopyCurrent, action.Value.SwitchNow); break;
+            case "rename": await model.RenamePresetAsync(action.Value.Id, action.Value.Name); break;
+            case "delete": await model.DeletePresetAsync(action.Value.Id); break;
+        }
+    }
+
+    private async void OnAddStrategyGroup(object sender, RoutedEventArgs args)
+    {
+        if (Editors.EditStrategyGroup(this, null, model.AllSubscriptionProfiles, model.AllAvailableNodes, model.SubscriptionTitle) is { } created)
+            await model.SaveStrategyGroupAsync(null, created);
+    }
+
+    private async void OnEditStrategyGroup(object sender, RoutedEventArgs args)
+    {
+        args.Handled = true;
+        if (sender is FrameworkElement { Tag: StrategyGroupRow row } &&
+            Editors.EditStrategyGroup(this, row.Group, model.AllSubscriptionProfiles, model.AllAvailableNodes, model.SubscriptionTitle) is { } updated)
+            await model.SaveStrategyGroupAsync(row.Group, updated);
+    }
+
+    private async void OnDeleteStrategyGroup(object sender, RoutedEventArgs args)
+    {
+        args.Handled = true;
+        if (sender is not FrameworkElement { Tag: StrategyGroupRow row }) return;
+        if (MessageBox.Show(this, $"确定删除策略组「{row.Name}」？", "删除策略组",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+            await model.DeleteStrategyGroupAsync(row);
+    }
+
+    private async void OnImportStrategyGroup(object sender, RoutedEventArgs args)
+    {
+        var candidates = model.OtherPresetGroups;
+        if (candidates.Count == 0) return;
+        if (Editors.ImportStrategyGroup(this, candidates) is { } chosen)
+            await model.ImportStrategyGroupAsync(chosen);
+    }
+
+    private async void OnSelectStrategyGroup(object sender, MouseButtonEventArgs args)
+    {
+        if (args.OriginalSource is DependencyObject source && FindAncestor<Button>(source) is not null) return;
+        if (sender is FrameworkElement { Tag: StrategyGroupRow row })
+            await model.ChooseStrategyGroupAsync(row);
+    }
+
+    private static T? FindAncestor<T>(DependencyObject current) where T : DependencyObject
+    {
+        while (current is not null)
+        {
+            if (current is T match) return match;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
     private string? Browse(string title, string filter)
     {
         var dialog = new OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true };
@@ -237,8 +306,19 @@ public partial class MainWindow : FluentWindow
 
     private void OnDropdown(object sender, RoutedEventArgs args)
     {
-        if (!NodePopup.IsOpen) OpenDropdown();
-        else NodePopup.IsOpen = false;
+        if (NodePopup.IsOpen)
+        {
+            NodePopup.IsOpen = false;
+            return;
+        }
+        // When StaysOpen="False", clicking the ToggleButton while open first light-dismisses
+        // the popup on MouseDown, then fires Click. Suppress the immediate re-open.
+        if (Environment.TickCount64 - popupClosedAt < 250)
+        {
+            NodeButton.IsChecked = false;
+            return;
+        }
+        OpenDropdown();
     }
 
     private void OpenDropdown()
@@ -268,7 +348,7 @@ public partial class MainWindow : FluentWindow
             dpi.DpiScaleX : 0;
         var above = (anchor.Y - Math.Max(contentStart.Y, screen.Top)) / dpi.DpiScaleY - 4;
         var below = (Math.Min(contentEnd.Y, screen.Bottom) - buttonBottom) / dpi.DpiScaleY - 4;
-        var wanted = Math.Min(8, model.Nodes.Count) * PopupRowHeight + 10;
+        var wanted = Math.Min(8, model.DropdownItems.Count) * PopupRowHeight + 10;
         var up = below < wanted && above > below;
         var room = up ? above : below;
         var fit = Math.Floor(Math.Max(0, room - 10) / PopupRowHeight) * PopupRowHeight + 10;
@@ -286,8 +366,8 @@ public partial class MainWindow : FluentWindow
     {
         _ = Dispatcher.InvokeAsync(() =>
         {
-            DropdownNodes.SelectedItem = model.SelectedRow;
-            if (model.SelectedRow is { } selected)
+            DropdownNodes.SelectedItem = model.SelectedDropdownRow;
+            if (model.SelectedDropdownRow is { } selected)
             {
                 DropdownNodes.ScrollIntoView(selected);
                 DropdownNodes.UpdateLayout();
@@ -301,6 +381,7 @@ public partial class MainWindow : FluentWindow
 
     private void OnDropdownClosed(object? sender, EventArgs args)
     {
+        popupClosedAt = Environment.TickCount64;
         NodeButton.IsChecked = false;
         if (returnFocus) NodeButton.Focus();
         returnFocus = false;

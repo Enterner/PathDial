@@ -7,6 +7,8 @@ using static PathDial.Core.Subscription;
 
 namespace PathDial.Windows;
 
+internal sealed record SubscriptionFetch(byte[] Content, SubscriptionUsage? Usage);
+
 internal static class Subscriptions
 {
     private const int Limit = 8 * 1024 * 1024;
@@ -14,14 +16,17 @@ internal static class Subscriptions
     internal static readonly HashSet<string> BuiltIns =
         new(["DIRECT", "GLOBAL", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", Group], StringComparer.Ordinal);
 
-    internal static async Task<byte[]> ReadAsync(Subscription source, int? proxy, CancellationToken cancellation)
+    internal static async Task<byte[]> ReadAsync(Subscription source, int? proxy, CancellationToken cancellation) =>
+        (await FetchAsync(source, proxy, cancellation)).Content;
+
+    internal static async Task<SubscriptionFetch> FetchAsync(Subscription source, int? proxy, CancellationToken cancellation)
     {
         try
         {
             if (!source.Remote)
             {
                 await using var file = File.OpenRead(source.Value);
-                return await ReadLimitedAsync(file, cancellation);
+                return new(await ReadLimitedAsync(file, cancellation), null);
             }
 
             if (!TryWebUri(source.Value, out var address))
@@ -48,8 +53,12 @@ internal static class Subscriptions
                 }
                 if (!response.IsSuccessStatusCode)
                     throw new PathDialException($"订阅服务器返回 HTTP {(int)response.StatusCode}。");
+                string? userinfo = null;
+                if (response.Headers.TryGetValues("Subscription-Userinfo", out var values) ||
+                    response.Content.Headers.TryGetValues("Subscription-Userinfo", out values))
+                    userinfo = string.Join("; ", values);
                 await using var content = await response.Content.ReadAsStreamAsync(timeout.Token);
-                return await ReadLimitedAsync(content, timeout.Token);
+                return new(await ReadLimitedAsync(content, timeout.Token), SubscriptionUsage.Parse(userinfo));
             }
             throw new PathDialException("订阅地址跳转次数过多。");
         }
@@ -75,7 +84,8 @@ internal static class Subscriptions
     }
 
     internal static async Task<(List<Dictionary<object, object>> Proxies, Dictionary<string, object> Providers)>
-        ParseAsync(byte[] content, string work, string? localRoot, string adapter, CancellationToken cancellation)
+        ParseAsync(byte[] content, string work, string? localRoot, string adapter, CancellationToken cancellation,
+            string namePrefix = "", string filePrefix = "")
     {
         try
         {
@@ -83,10 +93,11 @@ internal static class Subscriptions
             if (Regex.IsMatch(text, @"^[A-Za-z][\w+.-]*://") ||
                 text.Length >= 24 && Regex.IsMatch(text, @"\A[A-Za-z0-9_+/=\s-]+\z"))
             {
-                await File.WriteAllTextAsync(Path.Combine(work, "subscription.txt"), text, cancellation);
-                var item = new Dictionary<object, object> { ["type"] = "file", ["path"] = "./subscription.txt" };
-                PinProvider(item, adapter);
-                return ([], new() { ["subscription"] = item });
+                var fileName = filePrefix + "subscription.txt";
+                await File.WriteAllTextAsync(Path.Combine(work, fileName), text, cancellation);
+                var item = new Dictionary<object, object> { ["type"] = "file", ["path"] = "./" + fileName };
+                PinProvider(item, adapter, namePrefix);
+                return ([], new() { [filePrefix + "subscription"] = item });
             }
 
             var document = new DeserializerBuilder().WithAttemptingUnquotedStringTypeDeserialization()
@@ -103,6 +114,7 @@ internal static class Subscriptions
                         !proxy.TryGetValue("name", out var id) || id is not string name ||
                         string.IsNullOrWhiteSpace(name) || !names.Add(name))
                         throw new PathDialException("订阅含有空白、重复或保留节点名称。");
+                    if (namePrefix.Length > 0) proxy["name"] = namePrefix + name;
                     if (adapter.Length > 0) { proxy["interface-name"] = adapter; proxy["mptcp"] = false; }
                     proxies.Add(proxy);
                 }
@@ -117,7 +129,7 @@ internal static class Subscriptions
                 {
                     if (key is not string name || raw is not Dictionary<object, object> item)
                         throw new PathDialException("代理集合定义无效。");
-                    var path = $"provider-{providers.Count}.yaml";
+                    var path = $"{filePrefix}provider-{providers.Count}.yaml";
                     var provider = new Dictionary<object, object>();
                     switch (item.GetValueOrDefault("type"))
                     {
@@ -151,8 +163,8 @@ internal static class Subscriptions
                     }
                     foreach (var property in new[] { "filter", "exclude-filter", "exclude-type", "override" })
                         if (item.TryGetValue(property, out var value)) provider[property] = value;
-                    PinProvider(provider, adapter);
-                    providers.Add(name, provider);
+                    PinProvider(provider, adapter, namePrefix);
+                    providers.Add(filePrefix + name, provider);
                 }
             }
 
@@ -175,13 +187,21 @@ internal static class Subscriptions
         return false;
     }
 
-    private static void PinProvider(Dictionary<object, object> provider, string adapter)
+    private static void PinProvider(Dictionary<object, object> provider, string adapter, string namePrefix)
     {
-        if (adapter.Length == 0) return;
+        if (adapter.Length == 0 && namePrefix.Length == 0) return;
         var overrides = provider.GetValueOrDefault("override") as Dictionary<object, object> ?? new();
         overrides.Remove("override-expr");
-        overrides["interface-name"] = adapter;
-        overrides["mptcp"] = false;
+        if (adapter.Length > 0)
+        {
+            overrides["interface-name"] = adapter;
+            overrides["mptcp"] = false;
+        }
+        if (namePrefix.Length > 0)
+        {
+            var existing = overrides.GetValueOrDefault("additional-prefix") as string ?? "";
+            overrides["additional-prefix"] = namePrefix + existing;
+        }
         provider["override"] = overrides;
     }
 
