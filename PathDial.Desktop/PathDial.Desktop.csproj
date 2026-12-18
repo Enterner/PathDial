@@ -6,7 +6,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>PathDial</AssemblyName>
     <Product>PathDial</Product>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <ApplicationIcon>PathDial.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

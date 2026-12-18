@@ -5,7 +5,7 @@ using PathDial.Core;
 
 namespace PathDial.Windows;
 
-internal sealed record SubscriptionSnapshot(byte[] Content, Dictionary<string, byte[]> Providers);
+internal sealed record SubscriptionSnapshot(byte[] Content, Dictionary<string, byte[]> Providers, SubscriptionUsage? Usage = null);
 
 internal sealed class SubscriptionCache(string directory)
 {
@@ -20,6 +20,8 @@ internal sealed class SubscriptionCache(string directory)
         var file = FileName(source);
         return File.Exists(file) ? File.GetLastWriteTime(file) : null;
     }
+
+    internal SubscriptionUsage? Usage(Subscription source) => Read(source)?.Usage;
 
     internal SubscriptionSnapshot? Read(Subscription source)
     {

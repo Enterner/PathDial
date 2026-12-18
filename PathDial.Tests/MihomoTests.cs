@@ -162,6 +162,115 @@ public sealed class MihomoTests
         }
     }
 
+    [Theory]
+    [InlineData(EngineMode.ProxiFyre)]
+    [InlineData(EngineMode.Launch)]
+    public async Task IndependentAppRoutesSurviveGlobalSwitchAndReload(string mode)
+    {
+        var exe = Environment.GetEnvironmentVariable("PATHDIAL_TEST_MIHOMO");
+        if (string.IsNullOrWhiteSpace(exe)) return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var token = timeout.Token;
+        using var a = new TcpListener(IPAddress.Loopback, 0);
+        using var b = new TcpListener(IPAddress.Loopback, 0);
+        a.Start();
+        b.Start();
+        var file = Path.GetTempFileName();
+        var peers = new List<TcpClient>();
+        try
+        {
+            await File.WriteAllTextAsync(file, $"""
+                proxies:
+                  - name: Alpha
+                    type: http
+                    server: 127.0.0.1
+                    port: {((IPEndPoint)a.LocalEndpoint).Port}
+                  - name: Beta
+                    type: http
+                    server: 127.0.0.1
+                    port: {((IPEndPoint)b.LocalEndpoint).Port}
+                """, token);
+            var settings = new Settings { Mihomo = exe, Subscription = new(file, false), Mode = mode };
+            var sub = settings.Profiles.First().EffectiveId;
+            var group = new StrategyGroup("test", "Test", Members: [new(sub, "Alpha")]);
+            var pinned = new AppProfile("fixed", @"C:\fixed.exe", RouteNode: new(sub, "Beta"));
+            var grouped = new AppProfile("group", @"C:\group.exe", RouteGroupId: group.Id);
+            settings = settings.WithActivePreset(p => p with { Groups = [group], Apps = [pinned, grouped] });
+            await using var kernel = (Mihomo)await Mihomo.LoadAsync(settings, null, token);
+            await kernel.SelectAsync("Alpha", false, token);
+            var validation = new System.Diagnostics.ProcessStartInfo(exe)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                ArgumentList = { "-t", "-d", Path.GetDirectoryName(kernel.ConfigPath)!, "-f", kernel.ConfigPath }
+            };
+            using var validator = System.Diagnostics.Process.Start(validation)!;
+            var report = await validator.StandardOutput.ReadToEndAsync(token);
+            await validator.WaitForExitAsync(token);
+            Assert.True(validator.ExitCode == 0, report);
+            var port = kernel.PortFor(pinned);
+            async Task<TcpClient> Connect(int inbound, TcpListener expected)
+            {
+                var client = new TcpClient();
+                await client.ConnectAsync(IPAddress.Loopback, inbound, token);
+                if (mode == EngineMode.ProxiFyre)
+                {
+                    var tunnel = client.GetStream();
+                    await tunnel.WriteAsync(new byte[] { 5, 1, 2 }, token);
+                    var status = new byte[2];
+                    await tunnel.ReadExactlyAsync(status, token);
+                    Assert.Equal(new byte[] { 5, 2 }, status);
+                    var user = Encoding.ASCII.GetBytes(kernel.User);
+                    var pass = Encoding.ASCII.GetBytes(kernel.Password);
+                    byte[] auth = [1, (byte)user.Length, .. user, (byte)pass.Length, .. pass];
+                    await tunnel.WriteAsync(auth, token);
+                    await tunnel.ReadExactlyAsync(status, token);
+                    Assert.Equal(new byte[] { 1, 0 }, status);
+                    await tunnel.WriteAsync(new byte[] { 5, 1, 0, 1, 127, 0, 0, 1, 48, 57 }, token);
+                    var reply = new byte[10];
+                    await tunnel.ReadExactlyAsync(reply, token);
+                    Assert.Equal(0, reply[1]);
+                }
+                else await client.GetStream().WriteAsync("CONNECT 127.0.0.1:12345 HTTP/1.1\r\nHost: 127.0.0.1:12345\r\n\r\n"u8.ToArray(), token);
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+                limit.CancelAfter(4000);
+                while (true)
+                {
+                    var server = await expected.AcceptTcpClientAsync(limit.Token);
+                    var stream = server.GetStream();
+                    using var reader = new StreamReader(stream, leaveOpen: true);
+                    var header = await reader.ReadLineAsync(token);
+                    if (header?.StartsWith("CONNECT cp.cloudflare.com") == true) { server.Dispose(); continue; }
+                    Assert.StartsWith("CONNECT 127.0.0.1:12345", header);
+                    await stream.WriteAsync("HTTP/1.1 200 OK\r\n\r\n"u8.ToArray(), token);
+                    peers.Add(server);
+                    if (mode == EngineMode.ProxiFyre) return client;
+                    using var handshake = new StreamReader(client.GetStream(), leaveOpen: true);
+                    Assert.Contains("200", await handshake.ReadLineAsync(token) ?? "");
+                    while (!string.IsNullOrEmpty(await handshake.ReadLineAsync(token))) { }
+                    return client;
+                }
+            }
+            using var fixedConnection = await Connect(port, b);
+            await kernel.SelectAsync("Beta", true, token);
+            using var policyConnection = await Connect(kernel.PortFor(grouped), a);
+            await peers[0].GetStream().WriteAsync("alive"u8.ToArray(), token);
+            var check = new byte[5];
+            await fixedConnection.GetStream().ReadExactlyAsync(check, token);
+            Assert.Equal("alive", Encoding.ASCII.GetString(check));
+            await kernel.SelectAsync(group.WireName, true, token);
+            await kernel.ReloadAsync(settings, token);
+            await kernel.SelectAsync("Alpha", true, token);
+            Assert.Equal(port, kernel.PortFor(pinned));
+            using var after = await Connect(port, b);
+            var changed = pinned with { RouteNode = new(sub, "Alpha") };
+            await kernel.ReloadAsync(settings.WithActivePreset(p => p with { Apps = [changed] }), token);
+            await kernel.SelectAsync("Beta", true, token);
+            using var switched = await Connect(port, a);
+            await kernel.SelectAsync("REJECT", true, token);
+        }
+        finally { foreach (var peer in peers) peer.Dispose(); File.Delete(file); }
+    }
+
     private static async Task RespondAsync(TcpListener server, CancellationToken cancellation, Func<string?, byte[]>? response = null)
     {
         try

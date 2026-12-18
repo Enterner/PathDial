@@ -1,0 +1,2 @@
+0cf9216dd1a31acafcefc5adc1ffde8cf516dfb20d45195becf9ffb385e54601  PathDial-0.1.2-android.apk
+9f5da934d960e50f1f769c1191608150e6d213e53d6e19e9e19bded2323187ca  PathDial-0.1.2-win-x64.zip

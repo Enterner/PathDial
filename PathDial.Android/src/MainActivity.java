@@ -1,0 +1,1538 @@
+package io.pathdial.android;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.*;
+import android.graphics.drawable.*;
+import android.net.*;
+import android.os.*;
+import android.text.*;
+import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import java.text.*;
+import java.util.*;
+import org.json.*;
+import hev.htproxy.TProxyService;
+import static android.view.ViewGroup.LayoutParams.*;
+
+public final class MainActivity extends Design implements Dial.Listener {
+    private static final String[] TABS = {"连接", "节点", "应用", "订阅"};
+    private static final int VPN = 1, DOCUMENT = 2, NOTIFY = 3;
+    private Dial dial;
+    private LinearLayout root, content;
+    private TextView clock, up, down, testButton, presetButton, nodeDelay, nodeTitle, headline;
+    private LinearLayout strategyHeader;
+    private ListView list;
+    private Rows rows;
+    private int tab;
+    private String search = "";
+    private final String[] queries = {"", "", "", ""};
+    private final int[] positions = new int[4], offsets = new int[4];
+    private int appFilter;
+    private boolean shownConnected;
+    private String shownBusy = "";
+    private boolean systemApps, sortDelay, hideFailed, starredOnly, scanning, nodeVisited;
+    private LinearLayout filters;
+    private TextView totals;
+    private String shownPreset = "", shownProfile = "", lastNodeProfile = "";
+    private int loadId;
+    private List<AppInfo> applications;
+    private boolean loading;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        dial = (Dial)getApplication();
+        if (saved == null) appFilter = 4;
+        if (saved != null) {
+            tab = saved.getInt("tab");
+            appFilter = saved.getInt("filter");
+            systemApps = saved.getBoolean("system");
+            sortDelay = saved.getBoolean("sort");
+            hideFailed = saved.getBoolean("hide");
+            starredOnly = saved.getBoolean("stars");
+            nodeVisited = saved.getBoolean("nodeVisited");
+            lastNodeProfile = saved.getString("lastNodeProfile", "");
+            for (int i = 1; i <= 2; i++) {
+                queries[i] = saved.getString("query" + i, "");
+                positions[i] = saved.getInt("pos" + i);
+                offsets[i] = saved.getInt("offset" + i);
+            }
+            search = queries[tab];
+        }
+        root = box(false);
+        root.setGravity(Gravity.TOP);
+        root.setFitsSystemWindows(true);
+        root.setBackgroundColor(BG);
+        setContentView(root);
+    }
+    @Override protected void onSaveInstanceState(Bundle data) {
+        remember();
+        data.putInt("tab", tab);
+        data.putInt("filter", appFilter);
+        data.putBoolean("system", systemApps);
+        data.putBoolean("sort", sortDelay);
+        data.putBoolean("hide", hideFailed);
+        data.putBoolean("stars", starredOnly);
+        data.putBoolean("nodeVisited", nodeVisited);
+        data.putString("lastNodeProfile", lastNodeProfile);
+        for (int i = 1; i <= 2; i++) {
+            data.putString("query" + i, queries[i]);
+            data.putInt("pos" + i, positions[i]);
+            data.putInt("offset" + i, offsets[i]);
+        }
+        super.onSaveInstanceState(data);
+    }
+    @Override protected void onStart() {
+        super.onStart();
+        dial.listener = this;
+        render();
+        handler.post(tick);
+    }
+    @Override protected void onStop() {
+        remember();
+        if (dial.listener == this) dial.listener = null;
+        handler.removeCallbacks(tick);
+        super.onStop();
+    }
+
+    private void refreshDashboardMetrics() {
+        if (tab != 0 || clock == null || !dial.connected()) return;
+        clock.setText(android.text.format.DateUtils.formatElapsedTime(
+                Math.max(0L, (SystemClock.elapsedRealtime() - dial.connectedAt) / 1000)));
+        up.setText(Dial.formatSpeed(dial.upSpeed));
+        down.setText(Dial.formatSpeed(dial.downSpeed));
+        if (totals != null) {
+            totals.setText("累计上传 " + Dial.formatBytes(dial.txBytes)
+                    + "   ·   下载 " + Dial.formatBytes(dial.rxBytes));
+        }
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (tab == 0 && (shownConnected != dial.connected() || !shownBusy.equals(dial.busy))) render();
+            if (tab == 0 && clock != null && dial.connected()) {
+                refreshDashboardMetrics();
+                long now = SystemClock.elapsedRealtime();
+                if (now - dial.checkedAt > 90000 && !dial.locked() && dial.remaining == 0)
+                    dial.serial.execute(dial::checkHealth);
+            }
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    private void remember() {
+        if (tab != 1 && tab != 2) return;
+        queries[tab] = search;
+        if (list == null || list.getChildCount() == 0) return;
+        positions[tab] = list.getFirstVisiblePosition();
+        offsets[tab] = list.getChildAt(0).getTop();
+    }
+
+    private void restore() {
+        if (list != null && rows != null && rows.getCount() > 0)
+            list.setSelectionFromTop(Math.min(positions[tab], rows.getCount()-1), offsets[tab]);
+    }
+
+    private String bytes(long b) {
+        if (b < 1024) return b + " B";
+        if (b < 1048576) return String.format(Locale.US, "%.1f KB", b/1024f);
+        if (b < 1073741824) return String.format(Locale.US, "%.1f MB", b/1048576f);
+        return String.format(Locale.US, "%.1f GB", b/1073741824f);
+    }
+
+    private void go(int index) {
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
+        if (index == tab) return;
+        remember();
+        tab = index;
+        search = queries[tab];
+        render();
+    }
+
+    @Override public void update(boolean partial) {
+        if (tab == 1 || tab == 2) {
+            if (tab == 1 && (!shownProfile.equals(dial.current()) ||
+                    !shownPreset.equals(dial.currentPresetId()) ||
+                    (rows == null) != (dial.nodes().length() == 0))) { render(); return; }
+            if (presetButton != null) presetButton.setText(presetLabel());
+            if (tab == 1 && strategyHeader != null) refreshStrategyHeader();
+            if (tab == 2 && !partial && !dial.locked() &&
+                    (!shownPreset.equals(dial.currentPresetId()) || hasUnlistedSelected())) {
+                shownPreset = dial.currentPresetId();
+                positions[tab] = offsets[tab] = 0;
+                loadApps();
+            }
+            if (rows != null) {
+                if (partial && (tab == 2 || dial.remaining != 0)) rows.notifyDataSetChanged();
+                else rows.filter();
+            }
+            if (testButton != null) testButton.setText(testText());
+        } else if (!partial) render();
+        if (tab == 0) {
+            if (nodeTitle != null && !dial.node().isEmpty()) nodeTitle.setText(dial.activeDisplayLabel());
+            if (nodeDelay != null) showActiveLatency(nodeDelay);
+        }
+    }
+
+    private String presetLabel() {
+        String name = dial.presetName();
+        if (name.length() > 8) name = name.substring(0, 8) + "…";
+        return name + " ▾";
+    }
+
+    private void render() {
+        root.removeAllViews();
+        clock = nodeDelay = nodeTitle = testButton = presetButton = null;
+        strategyHeader = null;
+        rows = null;
+        list = null;
+        filters = null;
+        shownProfile = dial.current();
+        shownPreset = dial.currentPresetId();
+        LinearLayout top = box(true);
+        pad(top, 20, 15);
+        if (tab == 0) {
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(R.drawable.icon);
+            top.addView(icon, dp(34), dp(34));
+            gap(top, 9);
+        }
+        flex(top, label(tab == 0 ? "PathDial" : TABS[tab], 23, TEXT, true));
+        if (tab == 1) {
+            testButton = action(testText(), false, this::testVisible);
+            top.addView(testButton);
+        } else if (tab == 2) {
+            presetButton = action(presetLabel(), false, this::openPresetManager);
+            top.addView(presetButton);
+        } else if (tab == 3) top.addView(action("＋ 添加", true, () -> edit(null, null)));
+        add(root, top, 0);
+        content = box(false);
+        content.setGravity(Gravity.TOP);
+        pad(content, 18, 0);
+        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1);
+        if (tab == 0 || tab == 3) {
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(content);
+            root.addView(scroll, space);
+            if (!dial.error.isEmpty())
+                add(content, label(dial.error, 14, WARN, false), 4);
+            if (tab == 0) dashboard(); else subscriptions();
+            content.addView(new Space(this), 1, dp(20));
+        } else {
+            root.addView(content, space);
+            picker();
+        }
+        LinearLayout nav = box(true);
+        nav.setBackgroundColor(0xff111925);
+        for (int i = 0; i < TABS.length; i++) {
+            final int index = i;
+            int color = tab == i ? MINT : SUB;
+            LinearLayout item = box(false);
+            item.setGravity(Gravity.CENTER);
+            pad(item, 0, 11);
+            item.addView(glyph(i, color), dp(23), dp(23));
+            TextView t = label(TABS[i], 12, color, true);
+            t.setGravity(Gravity.CENTER);
+            add(item, t, 4);
+            click(item, () -> go(index));
+            flex(nav, item);
+        }
+        add(root, nav, 0);
+    }
+
+    private TextView metric(LinearLayout row, String caption, String value) {
+        LinearLayout item = box(false);
+        TextView title = label(caption, 12, SUB, false);
+        TextView figure = line(value, 16, TEXT, true);
+        title.setGravity(Gravity.CENTER);
+        figure.setGravity(Gravity.CENTER);
+        add(item, title, 0);
+        add(item, figure, 5);
+        flex(row, item);
+        return figure;
+    }
+
+    private void dashboard() {
+        boolean on = dial.connected();
+        shownConnected = on;
+        shownBusy = dial.busy;
+        boolean noNode = dial.node().isEmpty();
+        boolean noApps = dial.apps().isEmpty();
+        LinearLayout hero = card(false, false);
+        GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff182b36, 0xff121d2c, 0xff12202d});
+        gradient.setCornerRadius(dp(24));
+        gradient.setStroke(dp(1), LINE);
+        hero.setBackground(gradient);
+        pad(hero, 5, 10);
+        String start = on ? "断开" : (noNode ? "添加订阅" : (noApps ? "选择应用" : "连接"));
+        add(hero, power(on, shownBusy.isEmpty() ? start : shownBusy, this::connect), 0);
+        String desc = on ? "VPN 已连接 · 仅代理主应用与关联组件" : noNode ? "导入订阅，开始配置代理"
+                : noApps ? "为当前预设选择需要代理的应用" : "已就绪，点击连接启动代理";
+        TextView subtitle = label(desc, 13, SUB, false);
+        subtitle.setGravity(Gravity.CENTER);
+        add(hero, subtitle, 0);
+        View rule = new View(this);
+        rule.setBackgroundColor(LINE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH_PARENT, dp(1));
+        lp.setMargins(dp(14), dp(14), dp(14), dp(12));
+        hero.addView(rule, lp);
+        LinearLayout metrics = box(true);
+        clock = metric(metrics, "连接时长", "00:00");
+        up = metric(metrics, "↑ 上传", "0B/s");
+        down = metric(metrics, "↓ 下载", "0B/s");
+        add(hero, metrics, 0);
+        totals = label("", 12, SUB, false);
+        totals.setGravity(Gravity.CENTER);
+        if (on) {
+            add(hero, totals, 8);
+            refreshDashboardMetrics();
+        }
+        hero.addView(new Space(this), 1, dp(8));
+        add(content, hero, 5);
+
+        LinearLayout node = dashboardRow(1, "当前节点", noNode ? "尚未选择" : dial.activeDisplayLabel(),
+                () -> go(noNode ? 3 : 1));
+        nodeTitle = (TextView) ((LinearLayout) node.getChildAt(2)).getChildAt(1);
+        if (!noNode) {
+            nodeDelay = action("", false, () -> {
+                if (!dial.selectedGroupId().isEmpty()) dial.pollGroupHits();
+                else dial.testNode(dial.node());
+            });
+            showActiveLatency(nodeDelay);
+            node.addView(nodeDelay);
+        } else node.addView(glyph(5, SUB), dp(22), dp(22));
+        int depCount = dial.activeDeps().size();
+        String appSummary = dial.apps().size() + " 个主应用 · " + depCount + " 个关联";
+        LinearLayout apps = dashboardRow(2, "按应用代理", appSummary, () -> go(2));
+        TextView preset = action(presetLabel(), false, this::openPresetManager);
+        preset.setMaxWidth(dp(120));
+        preset.setSingleLine();
+        preset.setEllipsize(TextUtils.TruncateAt.END);
+        apps.addView(preset);
+        JSONObject activeProfile = dial.active();
+        String subText = activeProfile.optString("name", "尚未添加");
+        String shortUsage = usageBrief(activeProfile.optJSONObject("usage"));
+        if (!shortUsage.isEmpty()) subText += " · " + shortUsage;
+        LinearLayout sub = dashboardRow(3, "当前订阅", subText, () -> go(3));
+        sub.addView(glyph(5, SUB), dp(22), dp(22));
+    }
+
+    private LinearLayout dashboardRow(int index, String title, String text, Runnable action) {
+        LinearLayout row = card(true, false);
+        pad(row, 15, 11);
+        row.addView(glyph(index, MINT), dp(23), dp(23));
+        gap(row, 14);
+        LinearLayout detail = box(false);
+        add(detail, label(title, 12, SUB, false), 0);
+        add(detail, line(text, 16, TEXT, true), 4);
+        flex(row, detail);
+        gap(row, 9);
+        click(row, action);
+        add(content, row, 10);
+        return row;
+    }
+
+    private void connect() {
+        Tunnel current = dial.service;
+        if (current != null) { current.disconnect(); return; }
+        if (dial.locked()) return;
+        if (dial.node().isEmpty()) { go(3); return; }
+        if (dial.apps().isEmpty()) { go(2); return; }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED && !getPreferences(0).getBoolean("asked", false)) {
+            getPreferences(0).edit().putBoolean("asked", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
+        } else authorize();
+    }
+    @Override public void onRequestPermissionsResult(int id, String[] permissions, int[] granted) {
+        super.onRequestPermissionsResult(id, permissions, granted);
+        if (id == NOTIFY) authorize();
+    }
+    private void authorize() {
+        try {
+            Intent request = VpnService.prepare(this);
+            if (request != null) startActivityForResult(request, VPN);
+            else startVpn();
+        } catch (Exception e) { dial.hint("当前设备无法发起 VPN 授权"); }
+    }
+    private void startVpn() {
+        if (!dial.locked() && dial.service == null)
+            startForegroundService(new Intent(this, Tunnel.class));
+    }
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code == VPN) {
+            if (result == RESULT_OK) startVpn(); else dial.hint("未授权 VPN，连接已取消");
+        } else if (code == DOCUMENT && result == RESULT_OK && data != null && data.getData() != null)
+            edit(null, data.getData());
+    }
+
+    private void subscriptions() {
+        int count = dial.profiles().length();
+        add(content, label(dial.locked() ? dial.busy : "共 " + count + " 个订阅  ·  支持连接中直接管理", 13, SUB, false), 3);
+        if (count == 0) {
+            LinearLayout empty = card(false, false);
+            add(empty, label("添加第一个订阅", 20, TEXT, true), 0);
+            add(empty, label("粘贴订阅链接，或导入包含节点的 Clash YAML 文件。地址和节点将加密保存在本机。", 15, SUB, false), 10);
+            add(empty, action("添加订阅链接", true, () -> edit(null, null)), 22);
+            add(empty, action("从文件导入", false, this::pickFile), 10);
+            add(content, empty, 20);
+        }
+        for (int i = 0; i < count; i++) {
+            JSONObject p = dial.profiles().optJSONObject(i);
+            String name = p.optString("name"), id = p.optString("id"), url = p.optString("url");
+            boolean active = id.equals(dial.current());
+            boolean valid = p.has("cache");
+            LinearLayout item = card(false, active);
+            LinearLayout title = box(true);
+            flex(title, line(name, 18, TEXT, true));
+            if (active) title.addView(label("当前", 13, MINT, true));
+            else if (valid) title.addView(action("使用", false, () -> dial.choose(id)));
+            add(item, title, 0);
+            String host = url.isEmpty() ? "本地文件" : Uri.parse(url).getHost();
+            add(item, line(host + "  ·  " + (valid ? p.optJSONArray("nodes").length()+" 个节点" : "尚无节点"), 14, SUB, false), 8);
+            if (valid) add(item, line("上次更新  " + new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                    .format(new Date(p.optLong("updated"))), 13, SUB, false), 5);
+            JSONObject usage = p.optJSONObject("usage");
+            if (usage != null) addUsageBlock(item, usage);
+            if (p.has("issue")) add(item, label(p.optString("issue") + (valid ? "，沿用缓存" : "，可重试"), 13, WARN, false), 9);
+            LinearLayout actions = box(true);
+            if (!url.isEmpty()) {
+                flex(actions, action("更新", false, () -> dial.refresh(id, name, url)));
+                gap(actions, 8);
+                flex(actions, action("编辑", false, () -> edit(p, null)));
+                gap(actions, 8);
+            }
+            TextView delete = action("删除", false, () -> new AlertDialog.Builder(this)
+                    .setTitle("删除订阅？").setMessage("将移除「" + name + "」及其本机节点缓存。")
+                    .setPositiveButton("删除", (d, which) -> dial.remove(id)).setNegativeButton("取消", null).show());
+            delete.setTextColor(WARN);
+            flex(actions, delete);
+            add(item, actions, 15);
+            add(content, item, 13);
+        }
+        if (count > 0) add(content, action("从文件导入", false, this::pickFile), 16);
+    }
+
+    private String usageBrief(JSONObject usage) {
+        if (usage == null) return "";
+        long total = usage.optLong("total", 0);
+        if (total <= 0) return "";
+        long used = usage.optLong("upload", 0) + usage.optLong("download", 0);
+        long remain = Math.max(0L, total - used);
+        return "剩余 " + Dial.formatBytes(remain);
+    }
+
+    private void addUsageBlock(LinearLayout parent, JSONObject usage) {
+        long upload = usage.optLong("upload", 0);
+        long download = usage.optLong("download", 0);
+        long total = usage.optLong("total", 0);
+        long expire = usage.optLong("expire", 0);
+        long used = upload + download;
+        boolean expired = expire > 0 && expire * 1000L < System.currentTimeMillis();
+        boolean low = total > 0 && (used >= total || used * 100L / total >= 85);
+        int color = (expired || low) ? WARN : MINT;
+
+        StringBuilder sb = new StringBuilder();
+        if (total > 0) {
+            long remain = Math.max(0L, total - used);
+            sb.append(used >= total ? "流量已用尽" : "剩余 " + Dial.formatBytes(remain));
+            sb.append("  ·  已用 ").append(Dial.formatBytes(used)).append(" / ").append(Dial.formatBytes(total));
+        } else if (used > 0) {
+            sb.append("已用 ").append(Dial.formatBytes(used));
+        }
+        if (expire > 0) {
+            if (sb.length() > 0) sb.append("  ·  ");
+            String date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date(expire * 1000L));
+            sb.append(expired ? "已过期 " : "到期 ").append(date);
+        }
+        if (sb.length() == 0) return;
+        add(parent, label(sb.toString(), 13, color, true), 8);
+
+        if (total > 0) {
+            float ratio = Math.min(1f, Math.max(0f, (float) used / (float) total));
+            LinearLayout track = box(true);
+            track.setBackground(shape(INSET, 4, 0));
+            View fill = new View(this);
+            fill.setBackground(shape(color, 4, 0));
+            View rest = new View(this);
+            track.addView(fill, new LinearLayout.LayoutParams(0, dp(5), ratio));
+            track.addView(rest, new LinearLayout.LayoutParams(0, dp(5), Math.max(0f, 1f - ratio)));
+            add(parent, track, 6);
+        }
+    }
+
+    private void pickFile() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), DOCUMENT);
+        } catch (ActivityNotFoundException e) { dial.hint("设备没有可用的文件选择器"); }
+    }
+
+    private void edit(JSONObject p, Uri file) {
+        if (dial.locked()) return;
+        LinearLayout form = box(false);
+        pad(form, 22, 10);
+        EditText name = input("订阅名称（选填）");
+        EditText url = input("https://…");
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        url.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        if (p != null) { name.setText(p.optString("name")); url.setText(p.optString("url")); }
+        add(form, name, 8);
+        if (file == null) {
+            add(form, url, 12);
+            add(form, label("建议使用 HTTPS。地址可能包含密钥，请勿分享。", 13, SUB, false), 12);
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(file != null ? "导入文件" : p == null ? "添加订阅" : "编辑订阅")
+                .setView(form).setPositiveButton(file == null ? "保存并更新" : "导入", null)
+                .setNegativeButton("取消", null).create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String link = url.getText().toString().trim();
+            String title = name.getText().toString().trim();
+            if (file == null) {
+                try { Core.validate(link); }
+                catch (Core.Problem e) { url.setError(e.getMessage()); return; }
+            }
+            if (title.isEmpty()) title = file == null ? Uri.parse(link).getHost() : "本地订阅 " + (dial.profiles().length()+1);
+            if (p == null) dial.add(title, link, file);
+            else dial.refresh(p.optString("id"), title, link);
+            dialog.dismiss();
+        });
+    }
+
+    private String summary() {
+        if (tab == 1) return dial.nodes().length() + " 个节点  ·  点击切换，点右侧测延迟";
+        int depCount = dial.activeDeps().size();
+        return "已存 " + dial.library().size() + " · 开启 " + dial.apps().size() + " · 关联 " + depCount + "  |  点应用管理线路";
+    }
+    private void testVisible() {
+        if (dial.remaining != 0) { dial.stopTests(); return; }
+        if (rows == null) return;
+        List<String> targets = new ArrayList<>();
+        for (AppInfo info : rows.visible) targets.add(info.name);
+        dial.test(targets);
+    }
+
+    private String testText() {
+        return dial.remaining > 0 ? "停止 · 剩余 " + dial.remaining :
+                (search.isEmpty() && !hideFailed && !starredOnly ? "全部测速" : "测速筛选结果");
+    }
+    private void showLatency(TextView view, String name) {
+        Integer ms = dial.latency(name);
+        view.setText(ms == null ? "测速" : ms == 0 ? "检测中" : ms < 0 ? "失败" : ms + " ms");
+        view.setTextColor(ms == null || ms == 0 ? SUB : ms < 0 || ms > 500 ? WARN : MINT);
+    }
+
+    private void showActiveLatency(TextView view) {
+        if (!dial.selectedGroupId().isEmpty()) {
+            Integer ms = dial.activeDelay();
+            view.setText(ms == null ? "策略组" : ms + " ms");
+            view.setTextColor(ms == null ? MINT : ms > 500 ? WARN : MINT);
+            return;
+        }
+        showLatency(view, dial.node());
+    }
+
+    private void picker() {
+        headline = label(summary(), 13, SUB, false);
+        add(content, headline, 1);
+        if (tab == 1 && dial.nodes().length() == 0) {
+            testButton.setVisibility(View.GONE);
+            headline.setText("还没有可用节点");
+            add(content, action("前往订阅页导入节点", true, () -> go(3)), 20);
+            return;
+        }
+        if (tab == 1 && !lastNodeProfile.equals(dial.current())) {
+            if (!lastNodeProfile.isEmpty()) {
+                search = queries[1] = "";
+                positions[1] = offsets[1] = 0;
+                hideFailed = starredOnly = false;
+            }
+            nodeVisited = false;
+            lastNodeProfile = dial.current();
+        }
+        EditText filter = input(tab == 1 ? "搜索节点或协议" : "搜索应用或包名");
+        filter.setText(search);
+        LinearLayout tools = box(true);
+        flex(tools, filter);
+        TextView clear = action("清空", false, () -> filter.setText(""));
+        clear.setVisibility(search.isEmpty() ? View.GONE : View.VISIBLE);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP_CONTENT, dp(48));
+        params.leftMargin = dp(6);
+        tools.addView(clear, params);
+        add(content, tools, 12);
+        filters = box(true);
+        HorizontalScrollView options = new HorizontalScrollView(this);
+        options.setHorizontalScrollBarEnabled(false);
+        options.addView(filters);
+        add(content, options, 9);
+        showOptions();
+        list = new ListView(this);
+        list.setDivider(null);
+        list.setVerticalScrollBarEnabled(false);
+        list.setSelector(new ColorDrawable(0));
+        if (tab == 1) {
+            strategyHeader = box(false);
+            refreshStrategyHeader();
+            list.addHeaderView(strategyHeader, null, false);
+        }
+        rows = new Rows();
+        list.setAdapter(rows);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1);
+        lp.topMargin = dp(10);
+        content.addView(list, lp);
+        filter.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {}
+            public void afterTextChanged(Editable s) {
+                search = s.toString();
+                clear.setVisibility(s.length() == 0 ? View.GONE : View.VISIBLE);
+                positions[tab] = offsets[tab] = 0;
+                rows.filter();
+                list.setSelection(0);
+            }
+        });
+        if (tab == 2) loadApps();
+        rows.filter();
+        restore();
+        if (tab == 1 && !nodeVisited) { nodeVisited = true; locate(false); }
+    }
+
+    private void option(String text, boolean enabled, Runnable step) {
+        TextView chip = action(text, false, () -> {
+            step.run();
+            if (filters == null || rows == null) return;
+            showOptions();
+            rows.filter();
+            list.setSelection(0);
+        });
+        chip.setTextSize(13);
+        chip.setMinHeight(dp(38));
+        pad(chip, 11, 7);
+        chip.setBackground(shape(enabled ? ACTIVE : PANEL, 12, enabled ? 0xff307964 : LINE));
+        chip.setTextColor(enabled ? MINT : SUB);
+        chip.setSelected(enabled);
+        filters.addView(chip);
+        gap(filters, 6);
+    }
+
+    private void showOptions() {
+        filters.removeAllViews();
+        if (tab == 2) {
+            option("我的应用", appFilter == 4, () -> appFilter = 4);
+            String[] modes = {"全部", "已开启", "关联", "直连"};
+            for (int i = 0; i < modes.length; i++) {
+                int choice = i;
+                option(modes[i], appFilter == i, () -> appFilter = choice);
+            }
+            option("系统服务", systemApps, () -> {
+                systemApps = !systemApps;
+                loadApps();
+            });
+        } else {
+            option("延迟 ↑", sortDelay, () -> sortDelay = !sortDelay);
+            option("★ 收藏", starredOnly, () -> starredOnly = !starredOnly);
+            option("隐藏失败", hideFailed, () -> hideFailed = !hideFailed);
+            option("定位", false, () -> content.post(() -> { if (tab == 1) locate(true); }));
+        }
+    }
+
+    private void locate(boolean clearFilters) {
+        if (rows == null || list == null) return;
+        if (clearFilters && (!search.isEmpty() || starredOnly || hideFailed)) {
+            search = "";
+            starredOnly = hideFailed = nodeVisited = false;
+            positions[1] = offsets[1] = 0;
+            render();
+            return;
+        }
+        if (!dial.selectedGroupId().isEmpty()) { list.setSelection(0); return; }
+        int offset = list.getHeaderViewsCount();
+        for (int i = 0; i < rows.getCount(); i++)
+            if (dial.node().equals(rows.visible.get(i).name)) { list.setSelection(i + offset); return; }
+    }
+
+    // ==================== Strategy Groups ====================
+
+    private void refreshStrategyHeader() {
+        if (strategyHeader == null) return;
+        strategyHeader.removeAllViews();
+        LinearLayout bar = box(true);
+        pad(bar, 2, 4);
+        flex(bar, line("策略组 · " + dial.presetName(), 14, TEXT, true));
+        if (dial.hasOtherPresetGroups()) {
+            TextView importBtn = action("从预设添加", false, this::openImportGroupDialog);
+            importBtn.setTextSize(12);
+            importBtn.setMinHeight(dp(34));
+            pad(importBtn, 10, 6);
+            bar.addView(importBtn);
+            gap(bar, 6);
+        }
+        TextView addBtn = action("＋ 新建", true, () -> openStrategyGroupEditor(null));
+        addBtn.setTextSize(12);
+        addBtn.setMinHeight(dp(34));
+        pad(addBtn, 11, 6);
+        bar.addView(addBtn);
+        add(strategyHeader, bar, 0);
+
+        JSONArray groups = dial.groups();
+        String activeId = dial.selectedGroupId();
+        for (int i = 0; i < groups.length(); i++) {
+            JSONObject g = groups.optJSONObject(i);
+            if (g == null) continue;
+            String gId = g.optString("id");
+            String gName = g.optString("name");
+            String mode = "url-test".equals(g.optString("mode")) ? "自动测速" : "故障转移";
+            JSONArray members = g.optJSONArray("members");
+            int mCount = members == null ? 0 : members.length();
+            boolean active = gId.equals(activeId);
+
+            Core.GroupHit hit = dial.groupHit(gId);
+            StringBuilder sub = new StringBuilder();
+            sub.append(mode).append(" · ").append(mCount).append(" 个节点");
+            if (hit != null && !hit.nodeName.isEmpty()) {
+                sub.append(" · 当前：").append(dial.profileName(hit.subId)).append(" / ").append(hit.nodeName);
+                if (hit.delayMs > 0) sub.append(" · ").append(hit.delayMs).append(" ms");
+            } else {
+                sub.append(mCount == 0 ? " · 请添加节点" : " · 待探活");
+            }
+
+            LinearLayout item = card(true, active);
+            pad(item, 13, 10);
+            LinearLayout info = box(false);
+            add(info, line(gName + (active ? "  ·  当前" : ""), 15, active ? MINT : TEXT, true), 0);
+            add(info, line(sub.toString(), 12, SUB, false), 4);
+            flex(item, info);
+            click(item, () -> dial.selectGroup(gId));
+
+            TextView editBtn = action("编辑", false, () -> openStrategyGroupEditor(g));
+            editBtn.setTextSize(12);
+            editBtn.setMinHeight(dp(32));
+            pad(editBtn, 9, 5);
+            gap(item, 6);
+            item.addView(editBtn);
+
+            TextView delBtn = action("删除", false, () -> new AlertDialog.Builder(this)
+                    .setTitle("删除策略组？")
+                    .setMessage("确定删除策略组「" + gName + "」？")
+                    .setPositiveButton("删除", (d, w) -> dial.deleteGroup(gId))
+                    .setNegativeButton("取消", null).show());
+            delBtn.setTextColor(WARN);
+            delBtn.setTextSize(12);
+            delBtn.setMinHeight(dp(32));
+            pad(delBtn, 9, 5);
+            gap(item, 5);
+            item.addView(delBtn);
+
+            add(strategyHeader, item, 7);
+        }
+        if (groups.length() > 0) {
+            TextView divider = label("普通节点（单节点模式）", 12, SUB, false);
+            pad(divider, 2, 10);
+            add(strategyHeader, divider, 4);
+        }
+    }
+
+    private void openImportGroupDialog() {
+        if (dial.locked()) { dial.hint("请等待当前操作完成"); return; }
+        JSONArray allPresets = dial.presets();
+        String curId = dial.currentPresetId();
+        List<String> labels = new ArrayList<>();
+        List<JSONObject> sources = new ArrayList<>();
+        for (int i = 0; i < allPresets.length(); i++) {
+            JSONObject p = allPresets.optJSONObject(i);
+            if (p == null || curId.equals(p.optString("id"))) continue;
+            String pName = p.optString("name");
+            JSONArray gs = p.optJSONArray("groups");
+            if (gs == null) continue;
+            for (int j = 0; j < gs.length(); j++) {
+                JSONObject g = gs.optJSONObject(j);
+                if (g == null) continue;
+                String mode = "url-test".equals(g.optString("mode")) ? "自动测速" : "故障转移";
+                JSONArray m = g.optJSONArray("members");
+                int cnt = m == null ? 0 : m.length();
+                labels.add("[" + pName + "] " + g.optString("name") + " · " + mode + " · " + cnt + " 节点");
+                sources.add(g);
+            }
+        }
+        if (sources.isEmpty()) { dial.hint("其他预设暂无策略组"); return; }
+        new AlertDialog.Builder(this)
+                .setTitle("从其他预设添加（复制副本）")
+                .setItems(labels.toArray(new String[0]), (d, which) -> dial.importGroupFromPreset(sources.get(which)))
+                .setNegativeButton("取消", null).show();
+    }
+
+    private void openStrategyGroupEditor(JSONObject existing) {
+        if (dial.locked()) { dial.hint("请等待当前操作完成"); return; }
+        boolean isNew = existing == null;
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout form = box(false);
+        pad(form, 18, 10);
+        scroll.addView(form);
+
+        EditText nameInput = input("策略组名称（如：AI 主备）");
+        if (!isNew) nameInput.setText(existing.optString("name"));
+        add(form, nameInput, 4);
+
+        final String[] mode = { isNew ? "fallback" : ("url-test".equals(existing.optString("mode")) ? "url-test" : "fallback") };
+        LinearLayout modeRow = box(true);
+        TextView fbChip = action("故障转移（推荐）", false, null);
+        TextView utChip = action("自动测速（150ms防抖）", false, null);
+        Runnable refreshMode = () -> {
+            boolean fb = "fallback".equals(mode[0]);
+            fbChip.setBackground(shape(fb ? ACTIVE : PANEL, 12, fb ? 0xff307964 : LINE));
+            fbChip.setTextColor(fb ? MINT : SUB);
+            utChip.setBackground(shape(!fb ? ACTIVE : PANEL, 12, !fb ? 0xff307964 : LINE));
+            utChip.setTextColor(!fb ? MINT : SUB);
+        };
+        click(fbChip, () -> { mode[0] = "fallback"; refreshMode.run(); });
+        click(utChip, () -> { mode[0] = "url-test"; refreshMode.run(); });
+        flex(modeRow, fbChip);
+        gap(modeRow, 8);
+        flex(modeRow, utChip);
+        refreshMode.run();
+        add(form, modeRow, 12);
+
+        List<JSONObject> members = new ArrayList<>();
+        if (!isNew) {
+            JSONArray old = existing.optJSONArray("members");
+            if (old != null) for (int i = 0; i < old.length(); i++) {
+                JSONObject m = old.optJSONObject(i);
+                if (m != null) members.add(m);
+            }
+        }
+
+        LinearLayout memberHeader = box(true);
+        flex(memberHeader, label("候选节点（#1 为主节点）", 13, SUB, false));
+        LinearLayout membersContainer = box(false);
+
+        final Runnable[] renderMembers = new Runnable[1];
+        renderMembers[0] = () -> {
+            membersContainer.removeAllViews();
+            if (members.isEmpty()) {
+                add(membersContainer, label("尚未添加节点，请点击「＋ 添加节点」跨订阅选择。", 13, SUB, false), 8);
+                return;
+            }
+            for (int i = 0; i < members.size(); i++) {
+                final int idx = i;
+                JSONObject m = members.get(i);
+                LinearLayout row = card(true, i == 0);
+                pad(row, 10, 8);
+                LinearLayout info = box(false);
+                String prefix = i == 0 ? "#1 主 · " : "#" + (i + 1) + " · ";
+                add(info, line(prefix + m.optString("name"), 14, i == 0 ? MINT : TEXT, i == 0), 0);
+                add(info, line(dial.profileName(m.optString("subId")), 12, SUB, false), 2);
+                flex(row, info);
+
+                if (idx > 0) {
+                    TextView upBtn = action("↑", false, () -> {
+                        Collections.swap(members, idx, idx - 1);
+                        renderMembers[0].run();
+                    });
+                    upBtn.setMinHeight(dp(32));
+                    pad(upBtn, 8, 4);
+                    gap(row, 4);
+                    row.addView(upBtn);
+                }
+                if (idx < members.size() - 1) {
+                    TextView dnBtn = action("↓", false, () -> {
+                        Collections.swap(members, idx, idx + 1);
+                        renderMembers[0].run();
+                    });
+                    dnBtn.setMinHeight(dp(32));
+                    pad(dnBtn, 8, 4);
+                    gap(row, 4);
+                    row.addView(dnBtn);
+                }
+                TextView rmBtn = action("×", false, () -> {
+                    members.remove(idx);
+                    renderMembers[0].run();
+                });
+                rmBtn.setTextColor(WARN);
+                rmBtn.setMinHeight(dp(32));
+                pad(rmBtn, 8, 4);
+                gap(row, 4);
+                row.addView(rmBtn);
+                add(membersContainer, row, 6);
+            }
+        };
+
+        TextView addMemberBtn = action("＋ 添加节点", true, () -> openCrossSubNodePicker(members, renderMembers[0]));
+        addMemberBtn.setTextSize(12);
+        addMemberBtn.setMinHeight(dp(34));
+        pad(addMemberBtn, 10, 6);
+        memberHeader.addView(addMemberBtn);
+        add(form, memberHeader, 14);
+        add(form, membersContainer, 6);
+        renderMembers[0].run();
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(isNew ? "新建策略组" : "编辑策略组")
+                .setView(scroll)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null).create();
+        dialog.show();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String title = nameInput.getText().toString().trim();
+            if (title.isEmpty()) { nameInput.setError("请输入名称"); return; }
+            if (members.isEmpty()) { dial.hint("请至少添加一个候选节点"); return; }
+            try {
+                JSONObject out = new JSONObject()
+                        .put("id", isNew ? UUID.randomUUID().toString() : existing.getString("id"))
+                        .put("name", title)
+                        .put("mode", mode[0])
+                        .put("interval", isNew ? 60 : existing.optInt("interval", 60))
+                        .put("tolerance", isNew ? 150 : existing.optInt("tolerance", 150))
+                        .put("members", new JSONArray(members));
+                dial.saveGroup(out, isNew);
+                dialog.dismiss();
+            } catch (JSONException e) { dial.hint("保存失败"); }
+        });
+    }
+
+    private void openCrossSubNodePicker(List<JSONObject> targetMembers, Runnable onChanged) {
+        LinearLayout body = box(false);
+        pad(body, 16, 10);
+
+        final String[] subFilter = { "" };
+        final String[] query = { "" };
+        Set<String> selectedKeys = new LinkedHashSet<>();
+        for (JSONObject m : targetMembers) selectedKeys.add(m.optString("subId") + "\0" + m.optString("name"));
+
+        HorizontalScrollView subScroll = new HorizontalScrollView(this);
+        subScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout subChips = box(true);
+        subScroll.addView(subChips);
+        add(body, subScroll, 0);
+
+        EditText searchBox = input("搜索节点或协议");
+        add(body, searchBox, 8);
+
+        ScrollView listScroll = new ScrollView(this);
+        LinearLayout listHost = box(false);
+        listScroll.addView(listHost);
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(MATCH_PARENT, dp(300));
+        listLp.topMargin = dp(8);
+        body.addView(listScroll, listLp);
+
+        JSONArray allProfiles = dial.profiles();
+        final Runnable[] renderNodes = new Runnable[1];
+        final Runnable[] renderChips = new Runnable[1];
+
+        renderChips[0] = () -> {
+            subChips.removeAllViews();
+            List<String[]> choices = new ArrayList<>();
+            choices.add(new String[]{"", "全部订阅"});
+            for (int i = 0; i < allProfiles.length(); i++) {
+                JSONObject p = allProfiles.optJSONObject(i);
+                if (p != null && p.has("cache")) choices.add(new String[]{p.optString("id"), p.optString("name")});
+            }
+            for (String[] c : choices) {
+                boolean on = c[0].equals(subFilter[0]);
+                TextView chip = action(c[1], false, () -> {
+                    subFilter[0] = c[0];
+                    renderChips[0].run();
+                    renderNodes[0].run();
+                });
+                chip.setTextSize(12);
+                chip.setMinHeight(dp(32));
+                pad(chip, 10, 5);
+                chip.setBackground(shape(on ? ACTIVE : PANEL, 10, on ? 0xff307964 : LINE));
+                chip.setTextColor(on ? MINT : SUB);
+                subChips.addView(chip);
+                gap(subChips, 6);
+            }
+        };
+
+        renderNodes[0] = () -> {
+            listHost.removeAllViews();
+            String q = query[0].trim().toLowerCase(Locale.ROOT);
+            int shown = 0;
+            for (int i = 0; i < allProfiles.length(); i++) {
+                JSONObject p = allProfiles.optJSONObject(i);
+                if (p == null || !p.has("cache")) continue;
+                String sId = p.optString("id");
+                String sName = p.optString("name");
+                if (!subFilter[0].isEmpty() && !subFilter[0].equals(sId)) continue;
+                JSONArray nList = p.optJSONArray("nodes");
+                if (nList == null) continue;
+                for (int j = 0; j < nList.length(); j++) {
+                    JSONObject n = nList.optJSONObject(j);
+                    if (n == null) continue;
+                    String nName = n.optString("name");
+                    String nType = n.optString("type");
+                    if (!q.isEmpty() && !(nName + " " + nType + " " + sName).toLowerCase(Locale.ROOT).contains(q)) continue;
+                    String key = sId + "\0" + nName;
+                    CheckBox cb = new CheckBox(this);
+                    cb.setText(sName + " · " + nName + (nType.isEmpty() ? "" : " (" + nType + ")"));
+                    cb.setTextColor(TEXT);
+                    cb.setChecked(selectedKeys.contains(key));
+                    cb.setOnCheckedChangeListener((btn, checked) -> {
+                        if (checked) selectedKeys.add(key);
+                        else selectedKeys.remove(key);
+                    });
+                    add(listHost, cb, 2);
+                    shown++;
+                }
+            }
+            if (shown == 0) add(listHost, label("没有匹配的可用节点", 13, SUB, false), 10);
+        };
+
+        searchBox.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(Editable s) { query[0] = s.toString(); renderNodes[0].run(); }
+        });
+
+        renderChips[0].run();
+        renderNodes[0].run();
+
+        new AlertDialog.Builder(this)
+                .setTitle("跨订阅选择节点")
+                .setView(body)
+                .setPositiveButton("确定", (d, w) -> {
+                    Set<String> existingSet = new HashSet<>();
+                    for (JSONObject m : targetMembers) existingSet.add(m.optString("subId") + "\0" + m.optString("name"));
+                    // Remove unchecked items, append newly checked items preserving order.
+                    targetMembers.removeIf(m -> !selectedKeys.contains(m.optString("subId") + "\0" + m.optString("name")));
+                    for (String k : selectedKeys) {
+                        if (existingSet.contains(k)) continue;
+                        int sep = k.indexOf('\0');
+                        if (sep <= 0) continue;
+                        try {
+                            targetMembers.add(new JSONObject()
+                                    .put("subId", k.substring(0, sep))
+                                    .put("name", k.substring(sep + 1)));
+                        } catch (JSONException ignored) {}
+                    }
+                    onChanged.run();
+                })
+                .setNegativeButton("取消", null).show();
+    }
+
+    // ==================== Preset Switcher & Manager ====================
+
+    private void openPresetManager() {
+        if (dial.locked() || scanning) { dial.hint("请等待当前操作完成"); return; }
+        JSONArray all = dial.presets();
+        String currentId = dial.currentPresetId();
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = box(false);
+        pad(body, 18, 10);
+        scroll.addView(body);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("切换预设")
+                .setView(scroll)
+                .setPositiveButton("＋ 新建预设", (d, w) -> openCreatePresetDialog())
+                .setNegativeButton("关闭", null)
+                .create();
+
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject p = all.optJSONObject(i);
+            String id = p.optString("id");
+            String name = p.optString("name");
+            JSONArray pApps = p.optJSONArray("apps");
+            int count = pApps == null ? 0 : pApps.length();
+            JSONArray pGroups = p.optJSONArray("groups");
+            int gCount = pGroups == null ? 0 : pGroups.length();
+            boolean active = id.equals(currentId);
+
+            LinearLayout item = card(true, active);
+            pad(item, 14, 12);
+            LinearLayout info = box(false);
+            add(info, line(name + (active ? "  ·  当前" : ""), 15, active ? MINT : TEXT, true), 0);
+            add(info, line("已选 " + count + " 个应用 · " + gCount + " 个策略组", 12, SUB, false), 3);
+            flex(item, info);
+            click(item, () -> {
+                dialog.dismiss();
+                if (!active) {
+                    if (dial.connected() && dial.presetEmpty(id)) {
+                        new AlertDialog.Builder(this).setTitle("切换后将断开连接")
+                                .setMessage("「" + name + "」还没有选择应用，切换后将停止 VPN。")
+                                .setPositiveButton("断开并切换", (d, w) -> dial.switchPreset(id, true))
+                                .setNegativeButton("取消", null).show();
+                    } else dial.switchPreset(id, false);
+                }
+            });
+
+            TextView renameBtn = action("改名", false, () -> {
+                dialog.dismiss();
+                openRenamePresetDialog(id, name);
+            });
+            renameBtn.setMinHeight(dp(34));
+            pad(renameBtn, 10, 6);
+            gap(item, 8);
+            item.addView(renameBtn);
+
+            if (all.length() > 1) {
+                TextView delBtn = action("删除", false, () -> {
+                    dialog.dismiss();
+                    new AlertDialog.Builder(this)
+                            .setTitle("删除预设？")
+                            .setMessage("将删除预设「" + name + "」及其独立依赖设置。全局依赖仍会保留。")
+                            .setPositiveButton("删除", (d2, w2) -> dial.deletePreset(id))
+                            .setNegativeButton("取消", null).show();
+                });
+                delBtn.setTextColor(WARN);
+                delBtn.setMinHeight(dp(34));
+                pad(delBtn, 10, 6);
+                gap(item, 6);
+                item.addView(delBtn);
+            }
+            add(body, item, 8);
+        }
+        dialog.show();
+    }
+
+    private void openCreatePresetDialog() {
+        LinearLayout form = box(false);
+        pad(form, 20, 10);
+        EditText nameInput = input("预设名称（如：办公、影音）");
+        CheckBox copyBox = new CheckBox(this);
+        copyBox.setText("复制当前预设「" + dial.presetName() + "」的应用、线路与策略组");
+        copyBox.setTextColor(SUB);
+        add(form, nameInput, 6);
+        add(form, copyBox, 12);
+        copyBox.setChecked(!dial.library().isEmpty() || dial.groups().length() > 0);
+        CheckBox switchBox = new CheckBox(this);
+        switchBox.setText("创建后立即切换");
+        switchBox.setTextColor(SUB);
+        add(form, switchBox, 6);
+        if (dial.connected()) {
+            add(form, label("连接期间不能直接切换到空预设。", 13, SUB, false), 4);
+            switchBox.setEnabled(copyBox.isChecked());
+            copyBox.setOnCheckedChangeListener((v, checked) -> {
+                switchBox.setEnabled(checked);
+                if (!checked) switchBox.setChecked(false);
+            });
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("新建预设")
+                .setView(form)
+                .setPositiveButton("创建", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String name = nameInput.getText().toString().trim();
+            if (name.isEmpty()) { nameInput.setError("请输入名称"); return; }
+            if (duplicateName(name, "")) { nameInput.setError("已有同名预设"); return; }
+            dial.createPreset(name, copyBox.isChecked(), switchBox.isChecked());
+            dialog.dismiss();
+        });
+    }
+
+    private boolean duplicateName(String name, String except) {
+        JSONArray all = dial.presets();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject p = all.optJSONObject(i);
+            if (!except.equals(p.optString("id")) && name.equalsIgnoreCase(p.optString("name"))) return true;
+        }
+        return false;
+    }
+
+    private void openRenamePresetDialog(String id, String currentName) {
+        LinearLayout form = box(false);
+        pad(form, 20, 10);
+        EditText nameInput = input("新的预设名称");
+        nameInput.setText(currentName);
+        nameInput.setSelection(currentName.length());
+        add(form, nameInput, 6);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("重命名预设")
+                .setView(form)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.show();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String name = nameInput.getText().toString().trim();
+            if (name.isEmpty()) { nameInput.setError("请输入名称"); return; }
+            if (duplicateName(name, id)) { nameInput.setError("已有同名预设"); return; }
+            dial.renamePreset(id, name);
+            dialog.dismiss();
+        });
+    }
+
+    // ==================== Per-App Dependency Config ====================
+
+    static final class AppInfo {
+        String name, pkg;
+        Drawable icon;
+        AppInfo(String name, String pkg, Drawable icon) {
+            this.name = name; this.pkg = pkg; this.icon = icon;
+        }
+    }
+
+    private boolean hasUnlistedSelected() {
+        if (applications == null) return false;
+        Set<String> listed = new HashSet<>();
+        for (AppInfo a : applications) listed.add(a.pkg);
+        for (String pkg : dial.effectiveApps()) if (!listed.contains(pkg)) return true;
+        return false;
+    }
+
+    String appLabel(String pkg) {
+        try {
+            PackageManager pm = getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+        } catch (Exception e) { return pkg; }
+    }
+
+    void packageDetails(String pkg, String info) {
+        new AlertDialog.Builder(this).setTitle(appLabel(pkg)).setMessage(info + "\n\n" + pkg)
+                .setPositiveButton("知道了", null).show();
+    }
+
+    private String ownerNames(String pkg) {
+        List<String> names = new ArrayList<>();
+        for (String owner : dial.owners(pkg)) names.add(appLabel(owner));
+        return String.join("、", names);
+    }
+
+    private void chooseApp(AppInfo app) {
+        if (dial.locked() || scanning) { dial.hint("请等待当前操作完成"); return; }
+        if (!dial.library().contains(app.pkg)) {
+            if (dial.activeDeps().contains(app.pkg)) {
+                new AlertDialog.Builder(this).setTitle(app.name + " · 关联中")
+                    .setMessage("当前跟随 " + ownerNames(app.pkg) + "。添加到我的应用后，独立开关优先，默认关闭。")
+                    .setPositiveButton("添加并关闭", (d,w) -> dial.saveApp(app.pkg,true,""))
+                    .setNegativeButton("取消",null).show();
+            } else dial.saveApp(app.pkg,true,"");
+            return;
+        }
+        if (!dial.apps().contains(app.pkg)) activate(app);
+        else if (dial.connected() && dial.apps().size() == 1)
+            new AlertDialog.Builder(this).setTitle("关闭最后一个应用？")
+                .setMessage("VPN 将断开，应用和线路设置会保留。").setNegativeButton("取消", null)
+                .setPositiveButton("关闭并断开", (d,w) -> dial.setAppSelected(app.pkg, false)).show();
+        else dial.setAppSelected(app.pkg, false);
+    }
+
+    private void manageApp(AppInfo app) {
+        if (!dial.library().contains(app.pkg)) { chooseApp(app); return; }
+        String[] options = {"选择线路 · " + routeLabel(app.pkg), "管理关联依赖", "查看包名", "从我的应用移除"};
+        new AlertDialog.Builder(this).setTitle(app.name).setItems(options, (d,i) -> {
+            if (i == 0) pickRoute(app);
+            if (i == 1) openDepsEditor(app);
+            if (i == 2) packageDetails(app.pkg, routeLabel(app.pkg));
+            if (i == 3) new AlertDialog.Builder(this).setTitle("移除 " + app.name + "？")
+                .setMessage("将清除该应用的独立线路。若有其他主应用关联它，将恢复跟随关联来源。")
+                .setNegativeButton("取消",null).setPositiveButton("移除",(a,b) -> dial.saveApp(app.pkg,false,"")).show();
+        }).show();
+    }
+
+    private Map<String,String> choices() {
+        Map<String,String> map = new LinkedHashMap<>();
+        map.put("", "跟随全局");
+        JSONArray groups = dial.groups();
+        for (int i=0; i<groups.length(); i++) {
+            JSONObject g = groups.optJSONObject(i);
+            map.put(Core.groupWireName(g.optString("id")), "策略组 · " + g.optString("name"));
+        }
+        JSONArray profiles = dial.profiles();
+        for (int i=0; i<profiles.length(); i++) {
+            JSONObject p = profiles.optJSONObject(i);
+            JSONArray nodes = p.optJSONArray("nodes");
+            if (nodes == null) continue;
+            String id = p.optString("id");
+            for (int j=0; j<nodes.length(); j++) {
+                String name = nodes.optJSONObject(j).optString("name");
+                map.put(Core.prefixFor(id)+name, dial.profileName(id)+" / "+name);
+            }
+        }
+        return map;
+    }
+
+    private String routeLabel(String pkg) {
+        return rows.routes.getOrDefault(dial.route(pkg), "线路失效 · 已阻断");
+    }
+
+    private void pickRoute(AppInfo app) {
+        Map<String,String> choices = choices();
+        List<String> keys = new ArrayList<>();
+        LinearLayout layout = box(false);
+        pad(layout, 16, 10);
+        EditText query = input("搜索订阅、节点或策略组");
+        add(layout, query, 0);
+        ListView list = new ListView(this);
+        layout.addView(list, MATCH_PARENT, dp(320));
+        ArrayAdapter<String> labels = new ArrayAdapter<>(this,android.R.layout.simple_list_item_single_choice);
+        list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        list.setAdapter(labels);
+        Runnable refresh = () -> {
+            String term = query.getText().toString().trim().toLowerCase(Locale.ROOT);
+            keys.clear();
+            labels.setNotifyOnChange(false);
+            labels.clear();
+            list.clearChoices();
+            for (Map.Entry<String,String> e : choices.entrySet())
+                if (e.getKey().isEmpty() || e.getValue().toLowerCase(Locale.ROOT).contains(term)) {
+                    keys.add(e.getKey());
+                    labels.add(e.getValue());
+                }
+            labels.notifyDataSetChanged();
+            int index = keys.indexOf(dial.route(app.pkg));
+            if (index >= 0) list.setItemChecked(index,true);
+        };
+        query.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {}
+            public void afterTextChanged(Editable s) { refresh.run(); }
+        });
+        refresh.run();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(app.name+" · 代理线路")
+            .setView(layout).setNegativeButton("取消",null).create();
+        list.setOnItemClickListener((v,row,index,id) -> {
+            dialog.dismiss();
+            if (!keys.get(index).equals(dial.route(app.pkg))) dial.saveApp(app.pkg,true,keys.get(index));
+        });
+        dialog.show();
+    }
+
+    private void activate(AppInfo app) {
+        if (dial.hasDepsConfig(app.pkg)) dial.setAppSelected(app.pkg, true);
+        else probe(app, true);
+    }
+
+    private void openDepsEditor(AppInfo app) { probe(app, false); }
+
+    void openDepsByPackage(String pkg) {
+        openDepsEditor(new AppInfo(appLabel(pkg), pkg, null));
+    }
+
+    private void probe(AppInfo app, boolean activating) {
+        if (dial.locked() || scanning) { dial.hint("请等待当前操作完成"); return; }
+        scanning = true;
+        String preset = dial.currentPresetId();
+        headline.setText("正在探测 " + app.name + " 的关联组件…");
+        new Thread(() -> {
+            Map<String,AppDeps.Match> detected = AppDeps.resolve(this, app.pkg);
+            handler.post(() -> {
+                scanning = false;
+                if (isFinishing() || isDestroyed() || dial.listener != this || tab != 2 ||
+                        !preset.equals(dial.currentPresetId())) return;
+                headline.setText(summary());
+                if (activating && detected.isEmpty()) dial.setAppSelected(app.pkg, true);
+                else new DependencySheet(this, dial, app, activating, detected).show();
+            });
+        }, "dep-probe").start();
+    }
+
+    private void loadApps() {
+        int task = ++loadId;
+        boolean includeServices = systemApps;
+        loading = true;
+        new Thread(() -> {
+            PackageManager pm = getPackageManager();
+            Map<String, AppInfo> map = new HashMap<>();
+            Set<String> saved = dial.effectiveApps();
+            saved.addAll(dial.library());
+            Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo info : pm.queryIntentActivities(intent, 0)) {
+                String pkg = info.activityInfo.packageName;
+                if (!pkg.equals(getPackageName()) && !map.containsKey(pkg))
+                    map.put(pkg, new AppInfo(info.loadLabel(pm).toString(), pkg, info.loadIcon(pm)));
+            }
+            if (includeServices) {
+                for (ApplicationInfo info : pm.getInstalledApplications(0)) {
+                    String pkg = info.packageName;
+                    if (!pkg.equals(getPackageName()) && !map.containsKey(pkg) && info.enabled
+                            && pm.checkPermission(Manifest.permission.INTERNET, pkg) == PackageManager.PERMISSION_GRANTED)
+                        map.put(pkg, new AppInfo(info.loadLabel(pm).toString(), pkg, pm.getDefaultActivityIcon()));
+                }
+            }
+            for (String pkg : saved) if (!map.containsKey(pkg)) {
+                try {
+                    ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
+                    map.put(pkg, new AppInfo(info.loadLabel(pm).toString(), pkg, info.loadIcon(pm)));
+                } catch (PackageManager.NameNotFoundException missing) {
+                    map.put(pkg, new AppInfo("已卸载", pkg, pm.getDefaultActivityIcon()));
+                }
+            }
+            Set<String> primary = dial.apps();
+            Set<String> linked = dial.activeDeps();
+            List<AppInfo> result = new ArrayList<>(map.values());
+            Collator collator = Collator.getInstance(Locale.CHINA);
+            result.sort((a,b) -> {
+                int ra = primary.contains(a.pkg) ? 0 : linked.contains(a.pkg) ? 1 : 2;
+                int rb = primary.contains(b.pkg) ? 0 : linked.contains(b.pkg) ? 1 : 2;
+                return ra != rb ? Integer.compare(ra, rb) : collator.compare(a.name, b.name);
+            });
+            handler.post(() -> {
+                if (task != loadId || isDestroyed()) return;
+                loading = false;
+                applications = result;
+                if (tab == 2 && rows != null) {
+                    rows.filter();
+                    restore();
+                }
+            });
+        }, "launcher-apps").start();
+    }
+
+    private final class Rows extends BaseAdapter {
+        Map<String,String> routes = Collections.emptyMap();
+        final List<AppInfo> visible = new ArrayList<>();
+        private Set<String> stars = Collections.emptySet(), mainApps = Collections.emptySet(),
+                linked = Collections.emptySet(), library = Collections.emptySet();
+
+        void filter() {
+            visible.clear();
+            String key = search.trim().toLowerCase(Locale.ROOT);
+            if (tab == 1) {
+                JSONArray items = dial.nodes();
+                stars = dial.favorites();
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject p = items.optJSONObject(i);
+                    AppInfo node = new AppInfo(p.optString("name"), p.optString("type"), null);
+                    if (!matches(node, key) || (starredOnly && !stars.contains(node.name))) continue;
+                    if (hideFailed && Integer.valueOf(-1).equals(dial.latency(node.name))) continue;
+                    visible.add(node);
+                }
+                if (sortDelay) visible.sort(Comparator.comparingInt(a -> {
+                    Integer ms = dial.latency(a.name);
+                    return ms == null || ms == 0 ? Integer.MAX_VALUE-1 : ms < 0 ? Integer.MAX_VALUE : ms;
+                }));
+                testButton.setText(testText());
+            } else if (applications != null) {
+                library = dial.library();
+                routes = choices();
+                mainApps = dial.apps();
+                linked = dial.activeDeps();
+                for (AppInfo a : applications) {
+                    boolean primary = mainApps.contains(a.pkg), companion = linked.contains(a.pkg);
+                    if (appFilter == 4 && !library.contains(a.pkg) || appFilter == 1 && !primary || appFilter == 2 && !companion ||
+                            appFilter == 3 && (primary || companion)) continue;
+                    if (matches(a, key)) visible.add(a);
+                }
+                Collator collator = Collator.getInstance(Locale.CHINA);
+                visible.sort((a, b) -> {
+                    int ra = library.contains(a.pkg) ? 0 : linked.contains(a.pkg) ? 1 : 2;
+                    int rb = library.contains(b.pkg) ? 0 : linked.contains(b.pkg) ? 1 : 2;
+                    return ra != rb ? Integer.compare(ra, rb) : collator.compare(a.name, b.name);
+                });
+            }
+            if (visible.isEmpty()) headline.setText(loading && tab == 2 ? "正在读取应用…" :
+                    tab == 2 && appFilter == 4 && library.isEmpty() ? "在「全部」中添加应用，默认关闭代理" :
+                    tab == 1 && starredOnly ? "没有匹配的收藏，点星标收藏节点" : "没有匹配的结果，试试其他筛选条件");
+            else headline.setText(tab == 1 ? "显示 " + visible.size() + " / " + dial.nodes().length()
+                    + " 个节点 · 点节点切换" : summary());
+            notifyDataSetChanged();
+        }
+        boolean matches(AppInfo a, String key) {
+            return (a.name + " " + a.pkg).toLowerCase(Locale.ROOT).contains(key);
+        }
+        public int getCount() { return visible.size(); }
+        public Object getItem(int i) { return visible.get(i); }
+        public long getItemId(int i) { return i; }
+        public View getView(int i, View recycled, ViewGroup parent) {
+            AppInfo a = visible.get(i);
+            Row row = recycled == null ? new Row(a.icon == null) : (Row) recycled.getTag();
+            row.bind(a);
+            return row.outer;
+        }
+    }
+
+    private final class Row {
+        final LinearLayout outer = box(false);
+        final LinearLayout card = card(true, false);
+        final TextView title = line("", 15, TEXT, true);
+        final TextView info = line("", 12, SUB, false);
+        final boolean node;
+        TextView latency, depsBtn, star;
+        ImageView icon;
+        TextView check;
+        AppInfo data;
+
+        Row(boolean node) {
+            this.node = node;
+            pad(card, 13, 11);
+            if (!node) {
+                icon = new ImageView(MainActivity.this);
+                card.addView(icon, dp(35), dp(35));
+                gap(card, 12);
+            }
+            LinearLayout names = box(false);
+            add(names, title, 0);
+            add(names, info, 4);
+            flex(card, names);
+            gap(card, 8);
+            if (node) {
+                star = label("☆", 23, SUB, false);
+                star.setGravity(Gravity.CENTER);
+                click(star, () -> dial.favorite(data.name));
+                card.addView(star, dp(42), dp(44));
+                latency = action("", false, () -> dial.testNode(data.name));
+                card.addView(latency);
+                click(card, () -> dial.select(data.name));
+            } else {
+                depsBtn = action("线路", false, () -> pickRoute(data));
+                depsBtn.setMinHeight(dp(34));
+                depsBtn.setTextSize(12);
+                pad(depsBtn, 10, 6);
+                card.addView(depsBtn);
+                gap(card, 8);
+                check = action("", false, () -> chooseApp(data));
+                check.setTextSize(13);
+                pad(check, 10, 6);
+                card.addView(check, dp(60), dp(42));
+                click(card, () -> manageApp(data));
+                card.setOnLongClickListener(v -> {
+                    packageDetails(data.pkg, info.getText().toString());
+                    return true;
+                });
+            }
+            add(outer, card, 8);
+            outer.setTag(this);
+        }
+
+        void bind(AppInfo a) {
+            data = a;
+            boolean selected = node ? (dial.selectedGroupId().isEmpty() && dial.node().equals(a.name))
+                    : rows.mainApps.contains(a.pkg);
+            boolean linked = !node && rows.linked.contains(a.pkg);
+            int blue = 0xff84baff;
+            card.setBackground(shape(selected ? ACTIVE : PANEL, 17, selected ? 0xff2c7768 : LINE));
+            title.setText(a.name);
+            title.setTextColor(selected ? MINT : TEXT);
+            if (node) {
+                boolean favorite = rows.stars.contains(a.name);
+                star.setText(favorite ? "★" : "☆");
+                star.setTextColor(favorite ? 0xffffd07e : SUB);
+                star.setContentDescription((favorite ? "取消收藏 " : "收藏 ") + a.name);
+                info.setText((selected ? "当前  ·  " : "") + a.pkg);
+                showLatency(latency, a.name);
+            } else {
+                if (linked) {
+                    card.setBackground(shape(0xff172c46,17,0xff365b84));
+                    title.setTextColor(blue);
+                }
+                boolean saved = rows.library.contains(a.pkg);
+                String state = linked ? "由 " + ownerNames(a.pkg) + " 关联" :
+                        saved ? routeLabel(a.pkg) : "直连";
+                if (a.name.equals("已卸载")) state = a.pkg;
+                info.setText(state);
+                info.setTextColor(linked ? blue : SUB);
+                depsBtn.setVisibility(saved ? View.VISIBLE : View.GONE);
+                depsBtn.setText("线路");
+                icon.setImageDrawable(a.icon);
+                check.setText(selected ? "已开" : saved ? "已关" : "添加");
+                check.setTextColor(selected ? BG : saved ? SUB : MINT);
+                check.setBackground(shape(selected ? MINT : INSET, 12, selected ? MINT : FAINT));
+                check.setSelected(selected);
+                check.setContentDescription(a.name + (selected ? "，关闭代理" : saved ? "，开启代理" : "，添加到我的应用"));
+            }
+        }
+    }
+}

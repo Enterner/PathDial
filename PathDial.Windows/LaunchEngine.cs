@@ -10,16 +10,17 @@ namespace PathDial.Windows;
 
 internal sealed class LaunchEngine : ITakeover
 {
-    private readonly int upstream;
+    private readonly Mihomo upstream;
     private readonly LocalRelay relay;
     private readonly Func<bool> online;
     private readonly HashSet<string> forbidden;
     private readonly Dictionary<string, WindowsJob> jobs = new(ProcessCatalog.Paths);
+    private readonly Dictionary<string, int> ports = new(ProcessCatalog.Paths);
     private readonly List<string> failures = [];
     private readonly object sync = new();
     private bool launched;
 
-    internal LaunchEngine(int upstream, Func<bool> online, string kernelPath)
+    internal LaunchEngine(Mihomo upstream, Func<bool> online, string kernelPath)
     {
         this.upstream = upstream;
         this.online = online;
@@ -79,6 +80,7 @@ internal sealed class LaunchEngine : ITakeover
         {
             lock (sync)
             {
+                ports[app.Path] = upstream.PortFor(app);
                 jobs.Add(app.Path, job);
                 try { using var child = job.Start(app.Path, command, working, environment, IsConsole(app.Path) ? 0x10u : 0); }
                 catch { jobs.Remove(app.Path); throw; }
@@ -108,9 +110,15 @@ internal sealed class LaunchEngine : ITakeover
     {
         if (!online() || client.Client.RemoteEndPoint is not IPEndPoint peer) return;
         var pid = FindClientPid(peer, listener);
-        lock (sync) { if (pid <= 0 || !jobs.Values.Any(job => job.Contains(pid))) return; }
+        if (pid <= 0) return;
+        int port;
+        lock (sync)
+        {
+            var path = jobs.FirstOrDefault(pair => pair.Value.Contains(pid)).Key;
+            if (path is null || !ports.TryGetValue(path, out port)) return;
+        }
         using var upstreamClient = new TcpClient();
-        await upstreamClient.ConnectAsync(IPAddress.Loopback, upstream, cancellation);
+        await upstreamClient.ConnectAsync(IPAddress.Loopback, port, cancellation);
         await LocalRelay.PipeAsync(client, upstreamClient, online, cancellation);
     }
 

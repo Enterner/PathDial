@@ -197,19 +197,19 @@ public sealed class WindowsPlatform : ISessionPlatform
     {
         CheckLegacyClient();
         var mihomo = (Mihomo)kernel;
-        var apps = settings.Apps.Where(app => app.Selected).ToArray();
+        var apps = settings.ActiveApps.Where(app => app.Selected).ToArray();
         if (settings.Mode != EngineMode.ProxiFyre && apps.Length == 0)
             throw new PathDialException("请先选择要代理的应用。");
         bool LinkReady() => mihomo.Alive && IsOnline(settings.Egress);
         ITakeover result = settings.Mode switch
         {
             EngineMode.ProxiFyre => new ProxiFyreEngine(settings.Proxifyre, settings.Mihomo, mihomo),
-            EngineMode.Launch => new LaunchEngine(mihomo.Port, LinkReady, settings.Mihomo),
+            EngineMode.Launch => new LaunchEngine(mihomo, LinkReady, settings.Mihomo),
             _ => throw new PathDialException("分流引擎无效。")
         };
         try
         {
-            await result.UpdateAsync(apps, cancellation);
+            await result.UpdateProfilesAsync(settings.ActiveApps, cancellation);
             return result;
         }
         catch

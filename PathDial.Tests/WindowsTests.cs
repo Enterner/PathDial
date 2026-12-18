@@ -211,5 +211,66 @@ public sealed class WindowsTests : IDisposable
         Assert.DoesNotContain("WFP", proxifyre);
     }
 
+    [Fact]
+    public void ProxiFyreKeepsHelpersWithTheirParentAndExcludesDisabledApps()
+    {
+        var bytes = ProxiFyreEngine.SerializeRules([
+            new(@"C:\Chat\Chat.exe", 12001), new(@"C:\Tools\", 12002),
+            new(@"C:\Chat\Worker.exe", 12001), new(@"C:\Tools\Off.exe", 0)
+        ], "test", "secret");
+        using var document = JsonDocument.Parse(bytes);
+        var proxies = document.RootElement.GetProperty("proxies");
+        Assert.Equal(2, proxies.GetArrayLength());
+        Assert.Equal("127.0.0.1:12001", proxies[0].GetProperty("socks5ProxyEndpoint").GetString());
+        Assert.Equal(@"C:\Chat\Worker.exe", proxies[0].GetProperty("appNames")[1].GetString());
+        Assert.Equal("127.0.0.1:12002", proxies[1].GetProperty("socks5ProxyEndpoint").GetString());
+        Assert.Equal(@"C:\Tools\Off.exe", document.RootElement.GetProperty("excludes")[0].GetString());
+    }
+
+    [Fact]
+    public void PersistsPresetsAndIsolatedStrategyGroups()
+    {
+        var store = new SettingsStore(root);
+        var workGroup = new StrategyGroup("g1", "AI 主备", StrategyMode.Fallback,
+            [new("subA", "美国 01"), new("subB", "日本 01")], 60, 150);
+        var mediaGroup = new StrategyGroup("g2", "高速测速", StrategyMode.UrlTest,
+            [new("subB", "香港 01")], 45, 120);
+        var presets = new AppPreset[]
+        {
+            new("work", "办公", [new("Cursor", @"C:\Apps\Cursor.exe", Selected: false, RouteGroupId: "g1"),
+                new("Editor", @"C:\Apps\Editor.exe", RouteNode: new("subB", "日本 01"))], [workGroup], "g1"),
+            new("media", "影音", [new("Chrome", @"C:\Apps\Chrome.exe")], [mediaGroup], "g2")
+        };
+        store.Save(new Settings().WithPresets(presets, "work"));
+        var loaded = store.Load(false).Settings;
+        Assert.Equal("work", loaded.CurrentPresetId);
+        Assert.Equal(2, loaded.Presets.Count);
+        Assert.Equal("AI 主备", Assert.Single(loaded.ActiveGroups).Name);
+        Assert.Equal("g1", loaded.ActiveGroupId);
+        Assert.False(loaded.ActiveApps[0].Selected);
+        Assert.Equal("g1", loaded.ActiveApps[0].RouteGroupId);
+        Assert.Equal(new StrategyMember("subB", "日本 01"), loaded.ActiveApps[1].RouteNode);
+        Assert.Equal(2, loaded.ActiveGroups[0].Members.Count);
+        Assert.Equal("subA", loaded.ActiveGroups[0].Members[0].SubscriptionId);
+        var switched = loaded.WithPresets(loaded.Presets, "media");
+        Assert.Equal("高速测速", Assert.Single(switched.ActiveGroups).Name);
+        Assert.Equal("g2", switched.ActiveGroupId);
+        Assert.Equal("Chrome", Assert.Single(switched.ActiveApps).Name);
+    }
+
+    [Fact]
+    public async Task ParsesSubscriptionWithNameAndFilePrefixIsolation()
+    {
+        var output = Directory.CreateDirectory(Path.Combine(root, "prefixed")).FullName;
+        var yaml = """
+            proxies:
+              - {name: "香港 01", type: socks5, server: 127.0.0.1, port: 9090}
+            """;
+        var a = await Subscriptions.ParseAsync(Encoding.UTF8.GetBytes(yaml), output, root, "", default, "s_subA__", "sub0_");
+        var b = await Subscriptions.ParseAsync(Encoding.UTF8.GetBytes(yaml), output, root, "", default, "s_subB__", "sub1_");
+        Assert.Equal("s_subA__香港 01", Assert.Single(a.Proxies)["name"]);
+        Assert.Equal("s_subB__香港 01", Assert.Single(b.Proxies)["name"]);
+    }
+
     public void Dispose() => Directory.Delete(root, true);
 }

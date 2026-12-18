@@ -1,9 +1,10 @@
 # PathDial
 
-[![下载 Windows x64 便携版 v0.1.1](https://img.shields.io/badge/下载_Windows_x64-v0.1.1-087E75?style=for-the-badge)](https://github.com/Enterner/PathDial/releases/download/v0.1.1/PathDial-0.1.1-win-x64.zip)
-[最新版本与更新说明](https://github.com/Enterner/PathDial/releases/latest)
+[下载 Windows x64 便携版](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.2/packages/v0.1.2/PathDial-0.1.2-win-x64.zip) · [下载 Android APK](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.2/packages/v0.1.2/PathDial-0.1.2-android.apk) · [SHA-256 校验值](packages/v0.1.2/SHA256SUMS.txt)
 
-PathDial 是面向 Windows 的按应用分流客户端。用 C#、.NET 10、WPF 和 WPF UI 实现，以 VPN++ 2.1.4 为功能基线。
+PathDial 0.1.2 支持 Windows 和 Android。将应用加入列表后，关闭代理仍会保留应用和线路。默认跟随全局，也可以在「线路」中为单个应用指定节点或策略组。
+
+Android 10 及以上支持 arm64-v8a 和 x86_64。当前 APK 沿用本机测试签名，升级时请保留应用数据。详见 [Android 使用与构建说明](PathDial.Android/README.md)。
 
 ## 使用场景
 
@@ -23,9 +24,9 @@ PathDial 是面向 Windows 的按应用分流客户端。用 C#、.NET 10、WPF 
 
 指定出口离线时，PathDial 会阻断受管代理流量。出口恢复后，默认需要在仪表盘手动恢复代理。
 
-## 运行
+## Windows 运行说明
 
-点击上方下载按钮，或从 [GitHub Releases](https://github.com/Enterner/PathDial/releases/latest) 的 Assets 中下载 `PathDial-<版本>-win-x64.zip`。升级前请从托盘退出旧版。完整解压后打开 `PathDial.exe`，出现 Windows 用户账户控制提示时请选择「是」。标准包包括 .NET 桌面运行时、Mihomo 和 ProxiFyre 联网安装程序。新电脑安装步骤、各引擎的前置条件和再分发说明见 [前置条件与随包分发](PREREQUISITES.md)。
+点击上方链接下载 Windows 便携版。升级前请从托盘退出旧版。完整解压后打开 `PathDial.exe`，出现 Windows 用户账户控制提示时请选择「是」。标准包包括 .NET 桌面运行时、Mihomo 和 ProxiFyre 联网安装程序。新电脑安装步骤、各引擎的前置条件和再分发说明见 [前置条件与随包分发](PREREQUISITES.md)。
 
 首启可以导入当前 Windows 用户的 VPN++ 设置。在「网络与设置」中可保存多个订阅，点击「使用」切换并恢复该订阅上次选择的节点。切换或刷新前请先断开代理。
 

@@ -130,7 +130,15 @@
             <ListBoxItem><StackPanel Orientation="Horizontal"><ui:SymbolIcon Symbol="Settings24"/><TextBlock Text="网络与设置"/></StackPanel></ListBoxItem>
           </ListBox>
           <StackPanel Grid.Row="2">
-            <Border Background="{StaticResource Stroke}" Height="1" Margin="0,0,0,16"/>
+            <Border Background="{StaticResource Stroke}" Height="1" Margin="0,0,0,12"/>
+            <DockPanel Margin="0,0,0,6">
+              <ui:Button DockPanel.Dock="Right" Content="管理" Padding="8,2" FontSize="12" Click="OnManagePresets"
+                  IsEnabled="{Binding CanEditApps}"/>
+              <TextBlock Text="当前预设" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+            </DockPanel>
+            <ComboBox Style="{StaticResource FieldCombo}" ItemsSource="{Binding Presets}" DisplayMemberPath="Name" SelectedValuePath="Key"
+                SelectedValue="{Binding CurrentPresetId}" IsEnabled="{Binding CanEditApps}" PreviewMouseWheel="OnComboWheel"
+                AutomationProperties.Name="当前预设切换" Margin="0,0,0,12"/>
             <TextBlock Text="分流引擎" Style="{StaticResource Caption}" Margin="0,0,0,7"/>
             <ComboBox Style="{StaticResource FieldCombo}" ItemsSource="{Binding Engines}" DisplayMemberPath="Name" SelectedValuePath="Key"
                 SelectedValue="{Binding Mode}" IsEnabled="{Binding CanConfigure}" PreviewMouseWheel="OnComboWheel"
@@ -246,8 +254,8 @@
                     StaysOpen="False" AllowsTransparency="True" Opened="OnDropdownOpened" Closed="OnDropdownClosed">
                   <Border x:Name="PopupFrame" Background="{StaticResource Panel}" BorderBrush="{StaticResource Stroke}"
                       CornerRadius="8" BorderThickness="1" Padding="4">
-                    <ListBox x:Name="DropdownNodes" Style="{StaticResource NodeList}" ItemsSource="{Binding Nodes}"
-                        SelectedItem="{Binding SelectedRow, Mode=OneWay}"
+                    <ListBox x:Name="DropdownNodes" Style="{StaticResource NodeList}" ItemsSource="{Binding DropdownItems}"
+                        SelectedItem="{Binding SelectedDropdownRow, Mode=OneWay}"
                         PreviewMouseLeftButtonUp="OnNodeClick" PreviewKeyDown="OnDropdownKey"
                         ScrollViewer.ScrollChanged="OnNodeScroll" AutomationProperties.Name="仪表盘节点选项"/>
                   </Border>
@@ -297,9 +305,68 @@
         </ScrollViewer>
 
         <Grid Visibility="{Binding NodesVisible, Converter={StaticResource VisibleWhenTrue}}">
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+          </Grid.RowDefinitions>
           <TextBlock Text="代理节点" Style="{StaticResource PageTitle}"/>
-          <DockPanel Grid.Row="1" Margin="0,14,0,12">
+          <Border Grid.Row="1" Style="{StaticResource Surface}" Margin="0,12,0,0" Padding="14,12">
+            <StackPanel>
+              <DockPanel>
+                <ui:Button DockPanel.Dock="Right" Content="＋ 新建策略组" Appearance="Primary"
+                    Click="OnAddStrategyGroup" IsEnabled="{Binding CanManageSubscriptions}" Margin="8,0,0,0"/>
+                <ui:Button DockPanel.Dock="Right" Content="从其他预设添加"
+                    Click="OnImportStrategyGroup" IsEnabled="{Binding CanManageSubscriptions}"
+                    Visibility="{Binding HasOtherPresetGroups, Converter={StaticResource VisibleWhenTrue}}"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="策略组" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding ActivePresetName, StringFormat='· {0}'}" Style="{StaticResource Caption}"
+                      Margin="8,0,0,0" VerticalAlignment="Center"/>
+                </StackPanel>
+              </DockPanel>
+              <ItemsControl ItemsSource="{Binding StrategyGroups}" Margin="0,8,0,0"
+                  Visibility="{Binding HasStrategyGroups, Converter={StaticResource VisibleWhenTrue}}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Margin="0,6,0,0" Padding="12,9" CornerRadius="7" BorderThickness="1" Cursor="Hand"
+                        Tag="{Binding}" MouseLeftButtonUp="OnSelectStrategyGroup">
+                      <Border.Style>
+                        <Style TargetType="Border">
+                          <Setter Property="Background" Value="{StaticResource Field}"/>
+                          <Setter Property="BorderBrush" Value="{StaticResource Stroke}"/>
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Selected}" Value="True">
+                              <Setter Property="Background" Value="{StaticResource Selected}"/>
+                              <Setter Property="BorderBrush" Value="{StaticResource Mint}"/>
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="已选中" Foreground="{StaticResource Mint}" Margin="8,0,0,0" FontSize="12"
+                                VerticalAlignment="Center" Visibility="{Binding Selected, Converter={StaticResource VisibleWhenTrue}}"/>
+                          </StackPanel>
+                          <TextBlock Text="{Binding Summary}" Foreground="{StaticResource Muted}" FontSize="12"
+                              Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Summary}"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                          <ui:Button Content="编辑" Tag="{Binding}" Click="OnEditStrategyGroup" Margin="0,0,6,0"/>
+                          <ui:Button Content="删除" Tag="{Binding}" Click="OnDeleteStrategyGroup"/>
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+          <DockPanel Grid.Row="2" Margin="0,12,0,10">
             <ui:Button DockPanel.Dock="Right" Content="全部测速" Appearance="Primary" Command="{Binding TestAllCommand}" Margin="8,0,0,0"/>
             <ui:Button DockPanel.Dock="Right" Content="测试选中节点" Command="{Binding TestOneCommand}" Margin="8,0,0,0"/>
             <Grid>
@@ -319,7 +386,7 @@
               </TextBlock>
             </Grid>
           </DockPanel>
-          <Border Grid.Row="2" Style="{StaticResource Surface}" Padding="5">
+          <Border Grid.Row="3" Style="{StaticResource Surface}" Padding="5">
             <Grid>
               <ListBox x:Name="NodeList" Style="{StaticResource NodeList}" ItemsSource="{Binding FilteredNodes}" SelectedItem="{Binding SelectedRow, Mode=OneWay}"
                   PreviewMouseLeftButtonUp="OnNodeClick" PreviewKeyDown="OnNodeListKey"
@@ -346,7 +413,10 @@
 
         <Grid Visibility="{Binding AppsVisible, Converter={StaticResource VisibleWhenTrue}}">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <TextBlock Text="代理应用" Style="{StaticResource PageTitle}"/>
+          <StackPanel>
+            <TextBlock Text="代理应用" Style="{StaticResource PageTitle}"/>
+            <TextBlock Text="{Binding AppHint}" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
+          </StackPanel>
           <WrapPanel Grid.Row="1" Margin="0,14,0,12" IsEnabled="{Binding CanEditApps}">
             <ui:Button Content="添加运行中的应用" Icon="{ui:SymbolIcon Add24}" Appearance="Primary" Click="OnRunningApp" Margin="0,0,8,0"/>
             <ui:Button Content="选择 EXE" Icon="{ui:SymbolIcon FolderOpen24}" Click="OnBrowseApp"/>
@@ -362,10 +432,11 @@
                         <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                           <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
                           <TextBlock Text="{Binding Path}" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" FontSize="12"/>
-                          <TextBlock Text="{Binding Status}" Foreground="{StaticResource Mint}" FontSize="12" TextWrapping="Wrap"/>
+                          <TextBlock Text="{Binding Status}" Foreground="{StaticResource Mint}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}"/>
                         </StackPanel>
                         <WrapPanel Grid.Column="1" VerticalAlignment="Center" IsEnabled="{Binding DataContext.CanEditApps, RelativeSource={RelativeSource AncestorType=Window}}">
-                          <ui:ToggleSwitch IsChecked="{Binding Chosen}" Margin="4,0,8,0" AutomationProperties.Name="{Binding Name}"/>
+                          <ui:ToggleSwitch IsChecked="{Binding Chosen, Mode=TwoWay}" Margin="4,0,8,0" AutomationProperties.Name="{Binding Name}"/>
+                          <ui:Button Content="线路" Tag="{Binding}" Click="OnAppRoute" Margin="0,0,6,0" ToolTip="跟随全局，或单独指定节点、策略组"/>
                           <ui:Button Content="编辑" Tag="{Binding}" Click="OnEditApp" Margin="0,0,6,0"/>
                           <ui:Button Content="移除" Tag="{Binding}" Click="OnRemoveApp"/>
                         </WrapPanel>
@@ -425,14 +496,15 @@
           <StackPanel Margin="0,0,18,0">
             <TextBlock Text="网络与设置" Style="{StaticResource PageTitle}"/>
             <Border Style="{StaticResource Surface}" Margin="0,14,0,0">
-              <StackPanel IsEnabled="{Binding CanConfigure}">
+              <StackPanel IsEnabled="{Binding CanManageSubscriptions}">
                 <DockPanel>
                   <ui:Button DockPanel.Dock="Right" Content="导入本地文件" Click="OnBrowseSubscription" Margin="8,0,0,0"/>
                   <ui:Button DockPanel.Dock="Right" Content="添加远程订阅" Appearance="Primary"
                       Icon="{ui:SymbolIcon Add24}" Click="OnEditSubscription"/>
                   <TextBlock Text="订阅" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                 </DockPanel>
-                <TextBlock Text="{Binding SubscriptionStatus}" Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                <TextBlock Text="尚未添加订阅，支持远程 URL、本地 YAML、节点列表与 Base64。" Style="{StaticResource Caption}"
+                    Margin="0,8,0,0" Visibility="{Binding HasNoSubscriptions, Converter={StaticResource VisibleWhenTrue}}"/>
                 <ItemsControl ItemsSource="{Binding Subscriptions}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -447,6 +519,9 @@
                             </DockPanel>
                             <TextBlock Text="{Binding Details}" ToolTip="{Binding Details}" Margin="0,4,0,0"
                                 Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding UsageText}" ToolTip="{Binding UsageText}" Margin="0,4,0,0"
+                                Foreground="{StaticResource Mint}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                Visibility="{Binding HasUsage, Converter={StaticResource VisibleWhenTrue}}"/>
                           </StackPanel>
                           <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <ui:Button Content="{Binding Action}" Tag="{Binding}" Click="OnUseSubscription"/>
