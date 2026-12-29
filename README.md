@@ -1,8 +1,8 @@
 # PathDial
 
-[下载 Windows x64 便携版](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.2/packages/v0.1.2/PathDial-0.1.2-win-x64.zip) · [下载 Android APK](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.2/packages/v0.1.2/PathDial-0.1.2-android.apk) · [SHA-256 校验值](packages/v0.1.2/SHA256SUMS.txt)
+[下载 Windows x64 便携版](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.3/packages/v0.1.3/PathDial-0.1.3-win-x64.zip) · [下载 Android APK](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.2/packages/v0.1.2/PathDial-0.1.2-android.apk) · [SHA-256 校验值](packages/v0.1.3/SHA256SUMS.txt)
 
-PathDial 0.1.2 支持 Windows 和 Android。将应用加入列表后，关闭代理仍会保留应用和线路。默认跟随全局，也可以在「线路」中为单个应用指定节点或策略组。
+PathDial 0.1.3 为 Windows 桌面端新增开机自启（基于任务计划程序静默提权启动）、耗时按钮旋转加载动画、节点列表单节点测速，以及启动时自动延续上次代理开关与网段规则状态。Android 端保持 0.1.2，沿用已验证安装包。
 
 Android 10 及以上支持 arm64-v8a 和 x86_64。当前 APK 沿用本机测试签名，升级时请保留应用数据。详见 [Android 使用与构建说明](PathDial.Android/README.md)。
 

@@ -29,10 +29,15 @@ public partial class MainWindow : FluentWindow
     private bool returnFocus;
     private long popupClosedAt;
 
-    internal MainWindow(ViewModel model, bool demo)
+    internal MainWindow(ViewModel model, bool demo, bool startHidden = false)
     {
         this.model = model;
         InitializeComponent();
+        if (startHidden)
+        {
+            ShowActivated = false;
+            Opacity = 0;
+        }
         // WPF initially decodes the smallest ICO frame, which blurs when scaled up in the sidebar.
         if (Icon is BitmapFrame { Decoder: IconBitmapDecoder decoder })
             Icon = decoder.Frames.MaxBy(frame => frame.PixelWidth);
@@ -67,6 +72,12 @@ public partial class MainWindow : FluentWindow
         }, Dispatcher);
         Loaded += async (_, _) =>
         {
+            if (startHidden)
+            {
+                Hide();
+                Opacity = 1;
+                ShowActivated = true;
+            }
             await model.InitializeAsync();
             if (!deliberateExit)
             {
@@ -143,13 +154,14 @@ public partial class MainWindow : FluentWindow
     {
         var previous = (sender as FrameworkElement)?.Tag as SubscriptionRow;
         if (Editors.EditSubscription(this, previous?.Profile) is { } profile)
-            await model.SaveSubscriptionAsync(profile, previous?.Profile);
+            await model.SaveSubscriptionAsync(profile, previous?.Profile,
+                previous is null ? "sub-add" : $"sub:{previous.Profile.EffectiveId}");
     }
 
     private async void OnBrowseSubscription(object sender, RoutedEventArgs args)
     {
         var selected = Browse("导入本地订阅", "订阅文件|*.yaml;*.yml;*.txt;*.conf|所有文件|*.*");
-        if (selected is not null) await model.SaveSubscriptionAsync(new(new(selected, false)));
+        if (selected is not null) await model.SaveSubscriptionAsync(new(new(selected, false)), tag: "sub-import");
     }
 
     private async void OnUseSubscription(object sender, RoutedEventArgs args)
@@ -187,7 +199,11 @@ public partial class MainWindow : FluentWindow
 
     private async void OnRunningApp(object sender, RoutedEventArgs args)
     {
-        var apps = await Task.Run(ProcessCatalog.Apps);
+        if (model.IsLoadingRunningApps) return;
+        model.IsLoadingRunningApps = true;
+        IReadOnlyList<RunningApp> apps;
+        try { apps = await Task.Run(ProcessCatalog.Apps); }
+        finally { model.IsLoadingRunningApps = false; }
         if (deliberateExit) return;
         var selected = Editors.ChooseRunning(this, apps);
         if (selected is not null) await model.SaveAppAsync(null, new(selected.Name, selected.Path, Selected: false));
@@ -416,14 +432,22 @@ public partial class MainWindow : FluentWindow
 
     private async void OnNodeClick(object sender, MouseButtonEventArgs args)
     {
-        if (sender is not ListBox list || args.OriginalSource is not DependencyObject source ||
-            ItemsControl.ContainerFromElement(list, source) is not ListBoxItem { DataContext: NodeRow row }) return;
+        if (sender is not ListBox list || args.OriginalSource is not DependencyObject source) return;
+        if (FindAncestor<Button>(source) is not null) return;
+        if (ItemsControl.ContainerFromElement(list, source) is not ListBoxItem { DataContext: NodeRow row }) return;
         if (list == DropdownNodes)
         {
             returnFocus = true;
             NodePopup.IsOpen = false;
         }
         await model.ChooseNodeAsync(row);
+    }
+
+    private async void OnTestNode(object sender, RoutedEventArgs args)
+    {
+        args.Handled = true;
+        if (sender is FrameworkElement { Tag: NodeRow row })
+            await model.TestNodeAsync(row);
     }
 
     private void OnNodeScroll(object sender, ScrollChangedEventArgs args) =>

@@ -22,12 +22,19 @@ public sealed class NodeRow(Node node, string? groupId = null, string? subtitle 
     public string Name => Node.Name;
     public string Protocol => subtitle ?? (Node.Provider is null ? Node.Protocol : $"{Node.Protocol} · {Node.Provider}");
     private bool selected;
+    private bool testing;
     private string delay = "未测速";
 
     public bool Selected
     {
         get => selected;
         set { if (selected != value) { selected = value; Changed(); } }
+    }
+
+    public bool Testing
+    {
+        get => testing;
+        set { if (testing != value) { testing = value; Changed(); } }
     }
 
     public string Delay
@@ -45,6 +52,8 @@ public sealed class StrategyGroupRow(StrategyGroup group) : Bindable
     public string ModeLabel => StrategyMode.Label(Group.Mode);
     public int MemberCount => Group.Members.Count;
     private bool selected;
+    private bool loading;
+    private bool deleting;
     private string summary = "";
 
     public bool Selected
@@ -53,19 +62,33 @@ public sealed class StrategyGroupRow(StrategyGroup group) : Bindable
         set { if (selected != value) { selected = value; Changed(); } }
     }
 
+    public bool Loading
+    {
+        get => loading;
+        set { if (loading != value) { loading = value; Changed(); } }
+    }
+
+    public bool Deleting
+    {
+        get => deleting;
+        set { if (deleting != value) { deleting = value; Changed(); } }
+    }
+
     public string Summary
     {
         get => summary;
         set { if (summary != value) { summary = value; Changed(); } }
     }
 
-    internal void Update(StrategyGroup value, bool isSelected, string liveSummary)
+    internal void Update(StrategyGroup value, bool isSelected, string liveSummary, bool isLoading = false, bool isDeleting = false)
     {
         Group = value;
         Changed(nameof(Name));
         Changed(nameof(ModeLabel));
         Changed(nameof(MemberCount));
         Selected = isSelected;
+        Loading = isLoading;
+        Deleting = isDeleting;
         Summary = liveSummary;
     }
 }
@@ -116,10 +139,13 @@ public sealed class RuleRow(SubnetRule rule, Action<RuleRow, bool> toggle) : Bin
 
 public sealed record Choice(string Key, string Name);
 
-public sealed class SubscriptionRow(SubscriptionProfile profile, bool current, DateTime? updated, SubscriptionUsage? usage = null)
+public sealed class SubscriptionRow(SubscriptionProfile profile, bool current, DateTime? updated, SubscriptionUsage? usage = null,
+    bool loading = false, bool removing = false)
 {
     internal SubscriptionProfile Profile => profile;
     public bool Current => current;
+    public bool Loading => loading;
+    public bool Removing => removing;
     public string Action => current ? "刷新" : "使用";
     private string Location => !profile.Source.Remote ? Path.GetFileName(profile.Source.Value) :
         Subscription.TryWebUri(profile.Source.Value, out var uri) ? uri.Host : "远程订阅";
@@ -158,8 +184,12 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     private NodeRow? visualSelection;
     private bool linkOnline = true;
     private bool busy;
+    private string? busyTag;
     private bool ticking;
     private bool testing;
+    private string? testingTag;
+    private bool loadingRunningApps;
+    private bool autoStart;
     private bool demoConnected;
     private bool closing;
     private string search = "";
@@ -188,24 +218,26 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         subnets = new(platform, store);
         scheduler = new(demo ? DemoProbeAsync : session.ProbeAsync);
         scheduler.Changed += OnLatency;
-        ToggleCommand = new Command(() => RunAsync(ToggleAsync), () => !busy && (IsActive || HasNodes || settings.Subscription is not null || demo));
-        RecoverCommand = new Command(() => RunAsync(async token => { await session.RecoverAsync(token); Status = "代理已恢复。"; }), () => !busy && IsBlocked);
+        ToggleCommand = new Command(() => RunAsync(ToggleAsync, tag: "toggle"), () => !busy && (IsActive || HasNodes || settings.Subscription is not null || demo));
+        RecoverCommand = new Command(() => RunAsync(async token => { await session.RecoverAsync(token); Status = "代理已恢复。"; }, tag: "recover"), () => !busy && IsBlocked);
         TestOneCommand = new Command(() => TestAsync(false), () => !busy && !testing && SelectedRow is not null && !IsBlocked && LinkOnline);
         TestAllCommand = new Command(() => TestAsync(true), () => !busy && !testing && HasNodes && !IsBlocked && LinkOnline);
-        AdapterCommand = new Command(() => RunAsync(RefreshAdaptersAsync), () => !busy);
-        DiagnosticsCommand = new Command(() => RunAsync(RefreshDiagnosticsAsync), () => !busy);
+        AdapterCommand = new Command(() => RunAsync(RefreshAdaptersAsync, tag: "adapters"), () => !busy);
+        DiagnosticsCommand = new Command(() => RunAsync(RefreshDiagnosticsAsync, tag: "diagnostics"), () => !busy);
         ApplySubnetCommand = new Command(() => RunAsync(async token =>
         {
             if (demo) SubnetStatus = "演示规则已应用。";
             else SubnetStatus = await subnets.ApplyAsync(settings.SubnetRules, token);
+            Persist(settings with { SubnetActive = true });
             Status = SubnetStatus;
-        }, subnetOperation: true), () => !busy);
+        }, subnetOperation: true, tag: "apply-subnet"), () => !busy);
         ClearSubnetCommand = new Command(() => RunAsync(async token =>
         {
             if (!demo) await subnets.ClearAsync(token);
+            Persist(settings with { SubnetActive = false });
             SubnetStatus = "网段规则已释放。";
             Status = SubnetStatus;
-        }, subnetOperation: true), () => !busy);
+        }, subnetOperation: true, tag: "clear-subnet"), () => !busy);
         commands = [ (Command)ToggleCommand, (Command)RecoverCommand, (Command)TestOneCommand, (Command)TestAllCommand,
             (Command)AdapterCommand, (Command)DiagnosticsCommand,
             (Command)ApplySubnetCommand, (Command)ClearSubnetCommand ];
@@ -321,10 +353,46 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public string Download => FormatBytes(session.Traffic.Download);
     public string MihomoPath => settings.Mihomo;
     public string ProxiFyrePath => settings.Proxifyre;
+    public bool IsToggling => busy && busyTag == "toggle";
+    public bool IsRecovering => busy && busyTag == "recover";
+    public bool IsTestingOne => testing && testingTag == "one";
+    public bool IsTestingAll => testing && testingTag == "all";
+    public bool IsApplyingSubnet => busy && busyTag == "apply-subnet";
+    public bool IsClearingSubnet => busy && busyTag == "clear-subnet";
+    public bool IsRefreshingAdapters => busy && busyTag == "adapters";
+    public bool IsCheckingDiagnostics => busy && busyTag == "diagnostics";
+    public bool IsAddingSubscription => busy && busyTag == "sub-add";
+    public bool IsImportingSubscription => busy && busyTag == "sub-import";
+    public bool IsSavingGroup => busy && busyTag == "group-add";
+    public bool IsImportingGroup => busy && busyTag == "group-import";
+    public bool IsLoadingRunningApps
+    {
+        get => loadingRunningApps;
+        internal set { if (loadingRunningApps != value) { loadingRunningApps = value; Changed(); } }
+    }
+    public bool CanToggleAutoStart => !closing && !busy && !demo;
+    public bool AutoStartEnabled
+    {
+        get => autoStart;
+        set
+        {
+            if (demo || closing || busy || autoStart == value)
+            {
+                Changed();
+                return;
+            }
+            _ = SetAutoStartAsync(value);
+        }
+    }
     public IEnumerable<SubscriptionRow> Subscriptions => settings.Profiles.Select(profile =>
-        new SubscriptionRow(profile, profile.Source == settings.Subscription,
+    {
+        var id = profile.EffectiveId;
+        return new SubscriptionRow(profile, profile.Source == settings.Subscription,
             demo ? null : store.LastUpdated(profile.Source),
-            demo ? null : store.Usage(profile.Source)));
+            demo ? null : store.Usage(profile.Source),
+            busy && busyTag == $"sub:{id}",
+            busy && busyTag == $"sub-del:{id}");
+    });
     public string SubscriptionStatus => settings.Subscription is null
         ? "尚未添加订阅，支持远程 URL、本地 YAML、节点列表与 Base64。"
         : $"已保存 {1 + settings.OtherSubscriptions.Count} 个订阅 · " +
@@ -390,6 +458,33 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         var discovery = DiscoverAdaptersAsync(token);
         var load = !demo && settings.Subscription is not null ? LoadAsync(settings, token) : Task.CompletedTask;
         await Task.WhenAll(discovery, RefreshDiagnosticsAsync(token), load);
+        if (!demo && settings.SubnetActive && settings.SubnetRules.Any(rule => rule.Enabled))
+        {
+            try
+            {
+                SubnetStatus = await subnets.ApplyAsync(settings.SubnetRules, token);
+                Status = SubnetStatus;
+            }
+            catch (PathDialException error)
+            {
+                SubnetStatus = "自动恢复网段规则失败：" + error.Message;
+                Status = SubnetStatus;
+            }
+        }
+        if (!demo && settings.ProxyActive && !IsActive && (session.Nodes.Count > 0 || settings.ActiveGroups.Count > 0))
+        {
+            try
+            {
+                Status = "正在恢复上次代理连接…";
+                await Task.Run(() => session.StartAsync(settings, token), token);
+                Persist(settings with { Node = session.Selected });
+                Status = "已恢复上次代理连接。";
+            }
+            catch (PathDialException error)
+            {
+                Status = "自动恢复代理失败：" + error.Message;
+            }
+        }
     });
 
     private async Task DiscoverAdaptersAsync(CancellationToken token)
@@ -398,7 +493,14 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         catch (PathDialException error) { Status = error.Message; }
     }
 
-    internal Task SaveSubscriptionAsync(SubscriptionProfile profile, SubscriptionProfile? previous = null) => RunAsync(async token =>
+    internal Task SetAutoStartAsync(bool enabled) => RunAsync(async token =>
+    {
+        await Task.Run(() => AutoStart.SetEnabled(enabled), token);
+        autoStart = enabled;
+        Status = enabled ? "已开启开机自启。" : "已关闭开机自启。";
+    }, tag: "autostart");
+
+    internal Task SaveSubscriptionAsync(SubscriptionProfile profile, SubscriptionProfile? previous = null, string? tag = null) => RunAsync(async token =>
     {
         if (settings.Profiles.Any(item => item.Source == profile.Source && item.Source != previous?.Source))
             throw new PathDialException("该订阅已经保存，可以直接选择「使用」或「刷新」。");
@@ -429,14 +531,14 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             Status = previous is null ? "订阅已保存，点击「使用」切换。" : "订阅已更新。";
         }
         if (!demo && previous is not null && previous.Source != normalized.Source) store.RemoveCache(previous.Source);
-    });
+    }, tag: tag);
 
     internal Task UseSubscriptionAsync(SubscriptionRow row) => RunAsync(async token =>
     {
         var next = row.Current ? settings : settings.WithProfiles(settings.Profiles.Prepend(row.Profile));
         if (!HasNodes && !row.Current) Persist(next);
         await LoadAsync(next, token, refresh: row.Current);
-    });
+    }, tag: $"sub:{row.Profile.EffectiveId}");
 
     internal Task RemoveSubscriptionAsync(SubscriptionRow row) => RunAsync(async token =>
     {
@@ -448,7 +550,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         if (!demo) store.RemoveCache(row.Profile.Source);
         Status = "订阅已移除。";
         if (next.Subscription is not null) await LoadAsync(next, token);
-    });
+    }, tag: $"sub-del:{row.Profile.EffectiveId}");
 
     private async Task LoadAsync(Settings requested, CancellationToken cancellation, bool refresh = false)
     {
@@ -499,13 +601,14 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         {
             Status = "正在断开代理…";
             await Task.Run(() => session.StopAsync(cancellation), cancellation);
+            Persist(settings with { ProxyActive = false });
             Status = "代理已断开。";
         }
         else
         {
             Status = "正在开启代理…";
             await Task.Run(() => session.StartAsync(settings, cancellation), cancellation);
-            Persist(settings with { Node = session.Selected });
+            Persist(settings with { Node = session.Selected, ProxyActive = true });
             Status = "代理已开启。";
         }
     }
@@ -571,7 +674,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         if (!demo && settings.Subscription is not null)
             await LoadAsync(nextSettings, token);
         Status = previous is null ? $"已创建策略组「{updated.Name}」。" : $"策略组「{updated.Name}」已更新。";
-    });
+    }, tag: previous is null ? "group-add" : $"group:{previous.Id}");
 
     internal Task ImportStrategyGroupAsync(StrategyGroup source) => RunAsync(async token =>
     {
@@ -591,7 +694,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         if (!demo && settings.Subscription is not null)
             await LoadAsync(nextSettings, token);
         Status = $"已将策略组「{copy.Name}」复制到当前预设。";
-    });
+    }, tag: "group-import");
 
     internal Task DeleteStrategyGroupAsync(StrategyGroupRow row) => RunAsync(async token =>
     {
@@ -604,7 +707,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         if (!demo && settings.Subscription is not null)
             await LoadAsync(nextSettings, token);
         Status = $"已删除策略组「{row.Name}」。";
-    });
+    }, tag: $"group-del:{row.Id}");
 
     internal Task SwitchPresetAsync(string presetId) => RunAsync(async token =>
     {
@@ -694,13 +797,32 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     private async Task TestAsync(bool all)
     {
         testing = true;
+        testingTag = all ? "all" : "one";
+        var target = all ? null : SelectedRow;
+        if (target is not null) target.Testing = true;
         RefreshState();
         try
         {
             if (all) await scheduler.TestAllAsync(nodes.Select(row => row.Node).ToArray());
-            else if (SelectedRow is { } selected) await scheduler.TestAsync(selected.Node);
+            else if (target is not null) await scheduler.TestAsync(target.Node);
         }
-        finally { testing = false; RefreshState(); }
+        finally
+        {
+            if (target is not null) target.Testing = false;
+            testing = false;
+            testingTag = null;
+            RefreshState();
+        }
+    }
+
+    internal async Task TestNodeAsync(NodeRow row)
+    {
+        if (closing || busy || row.IsGroup || row.Testing || IsBlocked || !LinkOnline) return;
+        row.Testing = true;
+        try { await scheduler.TestAsync(row.Node); }
+        catch (OperationCanceledException) when (closing) { }
+        catch (Exception error) { if (!closing) Status = Message(error); }
+        finally { row.Testing = false; }
     }
 
     private static async Task<int?> DemoProbeAsync(Node node, CancellationToken cancellation)
@@ -747,10 +869,11 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         finally { ticking = false; if (!closing) RefreshState(); }
     }
 
-    private Task RunAsync(Func<CancellationToken, Task> operation, bool subnetOperation = false)
+    private Task RunAsync(Func<CancellationToken, Task> operation, bool subnetOperation = false, string? tag = null)
     {
         if (busy || closing) return Task.CompletedTask;
         busy = true;
+        busyTag = tag;
         RefreshState();
         pending = RunOperationAsync(operation, subnetOperation);
         return pending;
@@ -772,6 +895,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         finally
         {
             busy = false;
+            busyTag = null;
             if (!closing)
             {
                 UpdateNodes();
@@ -805,9 +929,18 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         Changed(nameof(Egress));
     }
 
-    private async Task RefreshDiagnosticsAsync(CancellationToken cancellation) =>
-        Diagnostics = demo ? "演示模式无需驱动。" :
-            await Task.Run(() => WindowsPlatform.Diagnostics(Mode), cancellation);
+    private async Task RefreshDiagnosticsAsync(CancellationToken cancellation)
+    {
+        if (demo)
+        {
+            Diagnostics = "演示模式无需驱动。";
+            autoStart = false;
+            return;
+        }
+        var (text, enabled) = await Task.Run(() => (WindowsPlatform.Diagnostics(Mode), AutoStart.IsEnabled()), cancellation);
+        Diagnostics = text;
+        autoStart = enabled;
+    }
 
     internal Task SaveAppAsync(AppRow? edit, AppProfile? profile) => RunAsync(async cancellation =>
     {
@@ -910,7 +1043,9 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             var g = groups[i];
             var existing = strategyGroups.FirstOrDefault(r => r.Id == g.Id) ?? new StrategyGroupRow(g);
             var summary = FormatGroupSummary(g);
-            existing.Update(g, g.Id == activeId, summary);
+            existing.Update(g, g.Id == activeId, summary,
+                busy && busyTag == $"group:{g.Id}",
+                busy && busyTag == $"group-del:{g.Id}");
             next[i] = existing;
         }
         strategyGroups = next;
@@ -984,7 +1119,10 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             nameof(HasNodes), nameof(NodeLabel), nameof(CurrentDelay), nameof(EmptyNodesMessage), nameof(SubscriptionStatus),
             nameof(Subscriptions), nameof(MihomoPath), nameof(ProxiFyrePath), nameof(ProbeUrl),
             nameof(ConnectionCount), nameof(Upload), nameof(Download), nameof(AutoRecover), nameof(NotifyDrop),
-            nameof(MinimizeToTray) }) Changed(property);
+            nameof(MinimizeToTray), nameof(AutoStartEnabled), nameof(CanToggleAutoStart),
+            nameof(IsToggling), nameof(IsRecovering), nameof(IsTestingOne), nameof(IsTestingAll),
+            nameof(IsApplyingSubnet), nameof(IsClearingSubnet), nameof(IsRefreshingAdapters), nameof(IsCheckingDiagnostics),
+            nameof(IsAddingSubscription), nameof(IsImportingSubscription), nameof(IsSavingGroup), nameof(IsImportingGroup) }) Changed(property);
         ShowSelected();
         foreach (var row in Apps)
         {

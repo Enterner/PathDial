@@ -272,5 +272,29 @@ public sealed class WindowsTests : IDisposable
         Assert.Equal("s_subB__香港 01", Assert.Single(b.Proxies)["name"]);
     }
 
+    [Fact]
+    public void AutoStartXmlEscapesPathsAndUsesHighestAvailable()
+    {
+        var xml = AutoStart.BuildTaskXml(@"C:\Tools\A & B\PathDial.exe", @"DOMAIN\User&1");
+        Assert.Contains("<RunLevel>HighestAvailable</RunLevel>", xml);
+        Assert.Contains("<Arguments>--autostart</Arguments>", xml);
+        Assert.Contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", xml);
+        Assert.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", xml);
+        Assert.Contains("A &amp; B", xml);
+        Assert.Contains("User&amp;1", xml);
+    }
+
+    [Fact]
+    public void PersistsProxyAndSubnetActiveStates()
+    {
+        var store = new SettingsStore(root);
+        Assert.False(store.Load(false).Settings.ProxyActive);
+        Assert.False(store.Load(false).Settings.SubnetActive);
+        store.Save(new Settings { ProxyActive = true, SubnetActive = true });
+        var loaded = store.Load(false).Settings;
+        Assert.True(loaded.ProxyActive);
+        Assert.True(loaded.SubnetActive);
+    }
+
     public void Dispose() => Directory.Delete(root, true);
 }
