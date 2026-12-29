@@ -13,6 +13,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
         var demo = e.Args.Contains("--demo", StringComparer.OrdinalIgnoreCase);
+        var autoStarted = e.Args.Contains(AutoStart.LaunchArgument, StringComparer.OrdinalIgnoreCase);
         instance = new(false, demo ? @"Local\PathDial.Demo" : @"Local\PathDial.Desktop");
         try { ownsInstance = instance.WaitOne(TimeSpan.Zero); }
         catch (AbandonedMutexException) { ownsInstance = true; }
@@ -65,7 +66,8 @@ public partial class App : Application
         }
 
         var viewModel = new ViewModel(store, configuration, message, Dispatcher, demo);
-        MainWindow = new MainWindow(viewModel, demo);
+        var startHidden = !demo && autoStarted && configuration.MinimizeToTray;
+        MainWindow = new MainWindow(viewModel, demo, startHidden);
         MainWindow.Show();
     }
 

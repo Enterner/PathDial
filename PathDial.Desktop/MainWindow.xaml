@@ -20,6 +20,45 @@
         </DataTrigger>
       </Style.Triggers>
     </Style>
+    <DataTemplate x:Key="NodeListRow">
+      <Grid Margin="12,0,12,0" Height="48">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="72"/>
+          <ColumnDefinition Width="76"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Orientation="Vertical" VerticalAlignment="Center">
+          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+          <TextBlock FontSize="12" Margin="0,2,0,0" Foreground="{StaticResource Muted}" Text="{Binding Protocol}" ToolTip="{Binding Protocol}" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <TextBlock Grid.Column="1" Text="已选中" VerticalAlignment="Center" HorizontalAlignment="Right"
+            Margin="4,0,6,0" Foreground="{StaticResource Mint}" Visibility="{Binding Selected, Converter={StaticResource VisibleWhenTrue}}"/>
+        <TextBlock Grid.Column="2" Text="{Binding Delay}" VerticalAlignment="Center" HorizontalAlignment="Right"
+            Margin="0,0,10,0" AutomationProperties.Name="{Binding Delay}">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock">
+              <Setter Property="Foreground" Value="{StaticResource Sky}"/>
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Delay}" Value="未测速">
+                  <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+        <ui:Button Grid.Column="3" Tag="{Binding}" Click="OnTestNode" MinHeight="28" Padding="9,3" FontSize="12"
+            VerticalAlignment="Center" IsEnabled="{Binding DataContext.CanManageSubscriptions, RelativeSource={RelativeSource AncestorType=Window}}"
+            ToolTip="测试此节点延迟" AutomationProperties.Name="{Binding Name, StringFormat='测速 {0}'}">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Control Style="{StaticResource Spinner}" Width="12" Height="12" Margin="0,0,5,0"
+                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                Visibility="{Binding Testing, Converter={StaticResource VisibleWhenTrue}}"/>
+            <TextBlock Text="测速" VerticalAlignment="Center"/>
+          </StackPanel>
+        </ui:Button>
+      </Grid>
+    </DataTemplate>
     <DataTemplate x:Key="NodeRow">
       <Grid Margin="12,0,18,0" Height="48">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="96"/><ColumnDefinition Width="84"/></Grid.ColumnDefinitions>
@@ -212,10 +251,25 @@
                     <TextBlock Text="{Binding EngineMessage}" Style="{StaticResource Caption}" Foreground="#BCD0E4"/>
                   </StackPanel>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <ui:Button Content="{Binding PowerLabel}" Command="{Binding ToggleCommand}" Appearance="Primary" Padding="20,12" CornerRadius="10" FontWeight="SemiBold"
-                        Icon="{ui:SymbolIcon Power24}" HorizontalAlignment="Stretch"/>
-                    <ui:Button Content="恢复代理" Command="{Binding RecoverCommand}" Margin="0,8,0,0" HorizontalAlignment="Stretch"
-                        Visibility="{Binding IsBlocked, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <ui:Button Command="{Binding ToggleCommand}" Appearance="Primary" Padding="20,12" CornerRadius="10" FontWeight="SemiBold"
+                        HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding PowerLabel}">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                            Visibility="{Binding IsToggling, Converter={StaticResource VisibleWhenTrue}}"/>
+                        <ui:SymbolIcon Symbol="Power24" FontSize="17" Margin="0,0,7,0"
+                            Visibility="{Binding IsToggling, Converter={StaticResource CollapsedWhenTrue}}"/>
+                        <TextBlock Text="{Binding PowerLabel}" VerticalAlignment="Center"/>
+                      </StackPanel>
+                    </ui:Button>
+                    <ui:Button Command="{Binding RecoverCommand}" Margin="0,8,0,0" HorizontalAlignment="Stretch"
+                        Visibility="{Binding IsBlocked, Converter={StaticResource VisibleWhenTrue}}"
+                        AutomationProperties.Name="恢复代理">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                            Visibility="{Binding IsRecovering, Converter={StaticResource VisibleWhenTrue}}"/>
+                        <TextBlock Text="恢复代理" VerticalAlignment="Center"/>
+                      </StackPanel>
+                    </ui:Button>
                   </StackPanel>
                 </Grid>
               </Grid>
@@ -315,11 +369,25 @@
           <Border Grid.Row="1" Style="{StaticResource Surface}" Margin="0,12,0,0" Padding="14,12">
             <StackPanel>
               <DockPanel>
-                <ui:Button DockPanel.Dock="Right" Content="＋ 新建策略组" Appearance="Primary"
-                    Click="OnAddStrategyGroup" IsEnabled="{Binding CanManageSubscriptions}" Margin="8,0,0,0"/>
-                <ui:Button DockPanel.Dock="Right" Content="从其他预设添加"
+                <ui:Button DockPanel.Dock="Right" Appearance="Primary"
+                    Click="OnAddStrategyGroup" IsEnabled="{Binding CanManageSubscriptions}" Margin="8,0,0,0"
+                    AutomationProperties.Name="新建策略组">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                        Visibility="{Binding IsSavingGroup, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <TextBlock Text="＋ 新建策略组" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </ui:Button>
+                <ui:Button DockPanel.Dock="Right"
                     Click="OnImportStrategyGroup" IsEnabled="{Binding CanManageSubscriptions}"
-                    Visibility="{Binding HasOtherPresetGroups, Converter={StaticResource VisibleWhenTrue}}"/>
+                    Visibility="{Binding HasOtherPresetGroups, Converter={StaticResource VisibleWhenTrue}}"
+                    AutomationProperties.Name="从其他预设添加">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                        Visibility="{Binding IsImportingGroup, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <TextBlock Text="从其他预设添加" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </ui:Button>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <TextBlock Text="策略组" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                   <TextBlock Text="{Binding ActivePresetName, StringFormat='· {0}'}" Style="{StaticResource Caption}"
@@ -356,8 +424,20 @@
                               Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Summary}"/>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                          <ui:Button Content="编辑" Tag="{Binding}" Click="OnEditStrategyGroup" Margin="0,0,6,0"/>
-                          <ui:Button Content="删除" Tag="{Binding}" Click="OnDeleteStrategyGroup"/>
+                          <ui:Button Tag="{Binding}" Click="OnEditStrategyGroup" Margin="0,0,6,0" AutomationProperties.Name="编辑">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                              <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                                  Visibility="{Binding Loading, Converter={StaticResource VisibleWhenTrue}}"/>
+                              <TextBlock Text="编辑" VerticalAlignment="Center"/>
+                            </StackPanel>
+                          </ui:Button>
+                          <ui:Button Tag="{Binding}" Click="OnDeleteStrategyGroup" AutomationProperties.Name="删除">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                              <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                                  Visibility="{Binding Deleting, Converter={StaticResource VisibleWhenTrue}}"/>
+                              <TextBlock Text="删除" VerticalAlignment="Center"/>
+                            </StackPanel>
+                          </ui:Button>
                         </StackPanel>
                       </Grid>
                     </Border>
@@ -367,8 +447,22 @@
             </StackPanel>
           </Border>
           <DockPanel Grid.Row="2" Margin="0,12,0,10">
-            <ui:Button DockPanel.Dock="Right" Content="全部测速" Appearance="Primary" Command="{Binding TestAllCommand}" Margin="8,0,0,0"/>
-            <ui:Button DockPanel.Dock="Right" Content="测试选中节点" Command="{Binding TestOneCommand}" Margin="8,0,0,0"/>
+            <ui:Button DockPanel.Dock="Right" Appearance="Primary" Command="{Binding TestAllCommand}" Margin="8,0,0,0"
+                AutomationProperties.Name="全部测速">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                    Visibility="{Binding IsTestingAll, Converter={StaticResource VisibleWhenTrue}}"/>
+                <TextBlock Text="全部测速" VerticalAlignment="Center"/>
+              </StackPanel>
+            </ui:Button>
+            <ui:Button DockPanel.Dock="Right" Command="{Binding TestOneCommand}" Margin="8,0,0,0"
+                AutomationProperties.Name="测试选中节点">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                    Visibility="{Binding IsTestingOne, Converter={StaticResource VisibleWhenTrue}}"/>
+                <TextBlock Text="测试选中节点" VerticalAlignment="Center"/>
+              </StackPanel>
+            </ui:Button>
             <Grid>
               <TextBox x:Name="NodeSearch" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" Padding="34,0,10,0"
                   AutomationProperties.Name="搜索节点" ToolTip="搜索节点或协议"/>
@@ -388,7 +482,8 @@
           </DockPanel>
           <Border Grid.Row="3" Style="{StaticResource Surface}" Padding="5">
             <Grid>
-              <ListBox x:Name="NodeList" Style="{StaticResource NodeList}" ItemsSource="{Binding FilteredNodes}" SelectedItem="{Binding SelectedRow, Mode=OneWay}"
+              <ListBox x:Name="NodeList" Style="{StaticResource NodeList}" ItemTemplate="{StaticResource NodeListRow}"
+                  ItemsSource="{Binding FilteredNodes}" SelectedItem="{Binding SelectedRow, Mode=OneWay}"
                   PreviewMouseLeftButtonUp="OnNodeClick" PreviewKeyDown="OnNodeListKey"
                   ScrollViewer.ScrollChanged="OnNodeScroll" AutomationProperties.Name="代理节点列表"/>
               <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
@@ -418,7 +513,16 @@
             <TextBlock Text="{Binding AppHint}" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
           </StackPanel>
           <WrapPanel Grid.Row="1" Margin="0,14,0,12" IsEnabled="{Binding CanEditApps}">
-            <ui:Button Content="添加运行中的应用" Icon="{ui:SymbolIcon Add24}" Appearance="Primary" Click="OnRunningApp" Margin="0,0,8,0"/>
+            <ui:Button Appearance="Primary" Click="OnRunningApp" Margin="0,0,8,0"
+                AutomationProperties.Name="添加运行中的应用">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                    Visibility="{Binding IsLoadingRunningApps, Converter={StaticResource VisibleWhenTrue}}"/>
+                <ui:SymbolIcon Symbol="Add24" FontSize="16" Margin="0,0,7,0"
+                    Visibility="{Binding IsLoadingRunningApps, Converter={StaticResource CollapsedWhenTrue}}"/>
+                <TextBlock Text="添加运行中的应用" VerticalAlignment="Center"/>
+              </StackPanel>
+            </ui:Button>
             <ui:Button Content="选择 EXE" Icon="{ui:SymbolIcon FolderOpen24}" Click="OnBrowseApp"/>
           </WrapPanel>
           <Border Grid.Row="2" Style="{StaticResource Surface}" Padding="8">
@@ -458,8 +562,21 @@
           <TextBlock Text="网段分流" Style="{StaticResource PageTitle}"/>
           <WrapPanel Grid.Row="1" Margin="0,14,0,12">
             <ui:Button Content="添加网段" Icon="{ui:SymbolIcon Add24}" Click="OnAddRule" Margin="0,0,8,0"/>
-            <ui:Button Content="应用规则" Command="{Binding ApplySubnetCommand}" Margin="0,0,8,0" Appearance="Primary"/>
-            <ui:Button Content="释放规则" Command="{Binding ClearSubnetCommand}"/>
+            <ui:Button Command="{Binding ApplySubnetCommand}" Margin="0,0,8,0" Appearance="Primary"
+                AutomationProperties.Name="应用规则">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                    Visibility="{Binding IsApplyingSubnet, Converter={StaticResource VisibleWhenTrue}}"/>
+                <TextBlock Text="应用规则" VerticalAlignment="Center"/>
+              </StackPanel>
+            </ui:Button>
+            <ui:Button Command="{Binding ClearSubnetCommand}" AutomationProperties.Name="释放规则">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                    Visibility="{Binding IsClearingSubnet, Converter={StaticResource VisibleWhenTrue}}"/>
+                <TextBlock Text="释放规则" VerticalAlignment="Center"/>
+              </StackPanel>
+            </ui:Button>
           </WrapPanel>
           <Border Grid.Row="2" Style="{StaticResource Surface}" Padding="8">
             <Grid>
@@ -498,9 +615,24 @@
             <Border Style="{StaticResource Surface}" Margin="0,14,0,0">
               <StackPanel IsEnabled="{Binding CanManageSubscriptions}">
                 <DockPanel>
-                  <ui:Button DockPanel.Dock="Right" Content="导入本地文件" Click="OnBrowseSubscription" Margin="8,0,0,0"/>
-                  <ui:Button DockPanel.Dock="Right" Content="添加远程订阅" Appearance="Primary"
-                      Icon="{ui:SymbolIcon Add24}" Click="OnEditSubscription"/>
+                  <ui:Button DockPanel.Dock="Right" Click="OnBrowseSubscription" Margin="8,0,0,0"
+                      AutomationProperties.Name="导入本地文件">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                          Visibility="{Binding IsImportingSubscription, Converter={StaticResource VisibleWhenTrue}}"/>
+                      <TextBlock Text="导入本地文件" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </ui:Button>
+                  <ui:Button DockPanel.Dock="Right" Appearance="Primary" Click="OnEditSubscription"
+                      AutomationProperties.Name="添加远程订阅">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                          Visibility="{Binding IsAddingSubscription, Converter={StaticResource VisibleWhenTrue}}"/>
+                      <ui:SymbolIcon Symbol="Add24" FontSize="16" Margin="0,0,7,0"
+                          Visibility="{Binding IsAddingSubscription, Converter={StaticResource CollapsedWhenTrue}}"/>
+                      <TextBlock Text="添加远程订阅" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </ui:Button>
                   <TextBlock Text="订阅" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                 </DockPanel>
                 <TextBlock Text="尚未添加订阅，支持远程 URL、本地 YAML、节点列表与 Base64。" Style="{StaticResource Caption}"
@@ -524,9 +656,21 @@
                                 Visibility="{Binding HasUsage, Converter={StaticResource VisibleWhenTrue}}"/>
                           </StackPanel>
                           <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <ui:Button Content="{Binding Action}" Tag="{Binding}" Click="OnUseSubscription"/>
+                            <ui:Button Tag="{Binding}" Click="OnUseSubscription" AutomationProperties.Name="{Binding Action}">
+                              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                                    Visibility="{Binding Loading, Converter={StaticResource VisibleWhenTrue}}"/>
+                                <TextBlock Text="{Binding Action}" VerticalAlignment="Center"/>
+                              </StackPanel>
+                            </ui:Button>
                             <ui:Button Content="编辑" Tag="{Binding}" Click="OnEditSubscription" Margin="6,0"/>
-                            <ui:Button Content="移除" Tag="{Binding}" Click="OnRemoveSubscription"/>
+                            <ui:Button Tag="{Binding}" Click="OnRemoveSubscription" AutomationProperties.Name="移除">
+                              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                                    Visibility="{Binding Removing, Converter={StaticResource VisibleWhenTrue}}"/>
+                                <TextBlock Text="移除" VerticalAlignment="Center"/>
+                              </StackPanel>
+                            </ui:Button>
                           </StackPanel>
                         </Grid>
                       </Border>
@@ -560,7 +704,14 @@
               <StackPanel>
                 <TextBlock Text="固定出口" Style="{StaticResource SectionTitle}"/>
                 <DockPanel Margin="0,8,0,7">
-                  <ui:Button DockPanel.Dock="Right" Content="刷新网卡" Command="{Binding AdapterCommand}" Margin="8,0,0,0"/>
+                  <ui:Button DockPanel.Dock="Right" Command="{Binding AdapterCommand}" Margin="8,0,0,0"
+                      AutomationProperties.Name="刷新网卡">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                          Visibility="{Binding IsRefreshingAdapters, Converter={StaticResource VisibleWhenTrue}}"/>
+                      <TextBlock Text="刷新网卡" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </ui:Button>
                   <ComboBox Style="{StaticResource FieldCombo}" ItemsSource="{Binding Adapters}" DisplayMemberPath="Name"
                       SelectedValuePath="Key" SelectedValue="{Binding Egress}" IsEnabled="{Binding CanConfigure}"
                       PreviewMouseWheel="OnComboWheel" AutomationProperties.Name="固定出口网卡"/>
@@ -568,13 +719,21 @@
                 <CheckBox Content="出口恢复后自动恢复代理" IsChecked="{Binding AutoRecover}" Margin="0,4,0,0"/>
                 <CheckBox Content="通过托盘提示出口断线" IsChecked="{Binding NotifyDrop}" Margin="0,4,0,0"/>
                 <CheckBox Content="关闭窗口时保留在托盘" IsChecked="{Binding MinimizeToTray}" Margin="0,4,0,0"/>
+                <CheckBox Content="开机自动启动" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding CanToggleAutoStart}" Margin="0,4,0,0"/>
               </StackPanel>
             </Border>
             <Border Style="{StaticResource Surface}" Margin="0,12,0,0">
               <StackPanel>
                 <TextBlock Text="权限与驱动" Style="{StaticResource SectionTitle}"/>
                 <TextBlock Text="{Binding Diagnostics}" Style="{StaticResource Caption}" Margin="0,8,0,8"/>
-                <ui:Button Content="重新检查" Command="{Binding DiagnosticsCommand}" HorizontalAlignment="Left"/>
+                <ui:Button Command="{Binding DiagnosticsCommand}" HorizontalAlignment="Left"
+                    AutomationProperties.Name="重新检查">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                        Visibility="{Binding IsCheckingDiagnostics, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <TextBlock Text="重新检查" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </ui:Button>
               </StackPanel>
             </Border>
           </StackPanel>

@@ -199,6 +199,8 @@ public sealed record Settings
     public bool AutoRecoverEgress { get; init; }
     public bool NotifyEgressDrop { get; init; } = true;
     public bool MinimizeToTray { get; init; } = true;
+    public bool ProxyActive { get; init; }
+    public bool SubnetActive { get; init; }
     public IReadOnlyList<AppProfile> Apps { get; init; } = [];
     public IReadOnlyList<AppPreset> Presets { get; init; } = [];
     public string CurrentPresetId { get; init; } = "default";
