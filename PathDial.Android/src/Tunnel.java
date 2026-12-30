@@ -48,11 +48,18 @@ public final class Tunnel extends VpnService {
         appliedRoutes = resolveRoutes(core);
         if (!appliedRoutes.isEmpty())
             router = new AppRouter(getSystemService(ConnectivityManager.class)::getConnectionOwnerUid, appliedRoutes);
+        dial.restartTrafficCounters();
         started = TProxyService.TProxyStartService(tunnelConfig.getPath(), fd.getFd());
     }
 
     private void stopForwarding() {
-        if (started) TProxyService.TProxyStopService();
+        if (started) {
+            if (TProxyService.TProxyIsRunning()) {
+                long[] stats = TProxyService.TProxyGetStats();
+                dial.updateTraffic(stats[1], stats[3]);
+            }
+            TProxyService.TProxyStopService();
+        }
         started = false;
         if (router != null) { router.close(); router = null; }
     }
@@ -217,6 +224,51 @@ public final class Tunnel extends VpnService {
         }
     }
 
+    private final RuntimePolicy policy = new RuntimePolicy();
+
+    // Keep the VPN descriptor open during recovery. Never request new VPN consent here.
+    private void recoverForwarding() {
+        boolean authorized;
+        try { authorized = VpnService.prepare(this) == null; }
+        catch (RuntimeException e) { authorized = false; }
+        if (!authorized || !policy.allowRecovery(SystemClock.elapsedRealtime())) {
+            dial.error = "转发服务不可用，请重新连接";
+            disconnect();
+            return;
+        }
+        reloading = true;
+        dial.busy = "恢复连接";
+        dial.event("转发服务中断，尝试恢复");
+        dial.changed(false);
+        dial.serial.execute(() -> {
+            try {
+                if (stopping.get()) return;
+                stopForwarding();
+                dial.cancelTests();
+                core = dial.engine();
+                tunnelConfig = writeTunnelConfig(core);
+                if (stopping.get()) return;
+                startForwarding();
+                Thread.sleep(200);
+                if (stopping.get()) return;
+                if (started && TProxyService.TProxyIsRunning() && core.alive()) {
+                    dial.event("转发服务已恢复");
+                    dial.checkHealth();
+                }
+            } catch (Exception e) {
+                dial.event("恢复失败，等待复查");
+            } finally {
+                dial.main.post(() -> {
+                    reloading = false;
+                    if (stopping.get()) return;
+                    dial.busy = "";
+                    dial.changed(false);
+                    dial.main.postDelayed(monitor, 1000);
+                });
+            }
+        });
+    }
+
     private int monitorTick;
     private final Runnable monitor = new Runnable() {
         @Override public void run() {
@@ -225,15 +277,16 @@ public final class Tunnel extends VpnService {
                 dial.main.postDelayed(this, 1000);
                 return;
             }
-            if (++monitorTick % 2 == 0 && (core == null || !core.alive() || !TProxyService.TProxyIsRunning())) {
-                dial.error = "转发服务意外退出，请重新连接";
-                disconnect();
+            if (++monitorTick % 2 == 0 && !dial.locked() &&
+                    (core == null || !core.alive() || !started || !TProxyService.TProxyIsRunning())) {
+                recoverForwarding();
                 return;
             }
-            if (dial.connected() && started) {
+            boolean background = dial.listener == null;
+            if (dial.connected() && started && (!background || monitorTick % 5 == 0) && TProxyService.TProxyIsRunning()) {
                 long[] stats = TProxyService.TProxyGetStats();
                 dial.updateTraffic(stats[1], stats[3]);
-                if (monitorTick % 2 == 0 && dial.groups().length() > 0) dial.pollGroupHits();
+                if ((background || monitorTick % 2 == 0) && dial.groups().length() > 0) dial.pollGroupHits();
                 notifyState();
             }
             dial.main.postDelayed(this, 1000);
@@ -254,7 +307,7 @@ public final class Tunnel extends VpnService {
                     dial.event("默认网络已切换");
                     // Leave usable streams alone. A probe never replays user requests.
                     dial.serial.execute(() -> {
-                        if (dial.service == Tunnel.this && !stopping.get()) dial.checkHealth();
+                        if (dial.service == Tunnel.this && !stopping.get() && network.equals(lastNetwork)) dial.checkHealth(2);
                     });
                 }
                 @Override public void onLost(Network network) {

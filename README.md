@@ -1,10 +1,18 @@
 # PathDial
 
-[下载 Windows x64 便携版](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.3/packages/v0.1.3/PathDial-0.1.3-win-x64.zip) · [下载 Android APK](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.2/packages/v0.1.2/PathDial-0.1.2-android.apk) · [SHA-256 校验值](packages/v0.1.3/SHA256SUMS.txt)
+[下载 Windows x64 便携版](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.3-unified/packages/v0.1.3/PathDial-0.1.3-win-x64.zip) · [下载 Android APK](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.3-unified/packages/v0.1.3/PathDial-0.1.3-android.apk) · [SHA-256 校验值](packages/v0.1.3/SHA256SUMS.txt)
 
-PathDial 0.1.3 为 Windows 桌面端新增开机自启（基于任务计划程序静默提权启动）、耗时按钮旋转加载动画、节点列表单节点测速，以及启动时自动延续上次代理开关与网段规则状态。Android 端保持 0.1.2，沿用已验证安装包。
+PathDial 0.1.3 为 Windows 桌面端新增开机自启（基于任务计划程序静默提权启动）、耗时按钮旋转加载动画、节点列表单节点测速，以及启动时自动延续上次代理开关与网段规则状态。Android 端同步升级到 0.1.3，支持策略组拖动排序、多个节点并发测速和按钮加载动画，应用页精简为「我的应用」和「全部」。
 
 Android 10 及以上支持 arm64-v8a 和 x86_64。当前 APK 沿用本机测试签名，升级时请保留应用数据。详见 [Android 使用与构建说明](PathDial.Android/README.md)。
+
+## 0.1.3 双端更新
+
+- Windows 节点列表支持按订阅收藏、隐藏超时、延迟升序和定位当前节点。鼠标悬停延迟可看最近 8 次记录。批量测速只处理当前筛选结果，点「停止排队」后已启动的探测会继续完成。
+- 按 Ctrl+F 搜索节点，在应用页可搜索应用名、路径和线路。托盘菜单可切换策略组、收藏节点、列表前部的节点和应用预设。
+- 仪表盘点「活跃连接」查看当前连接的目标、节点和流量，支持搜索和刷新。独立入口按应用汇总，共享入口合并展示。已关闭连接不计入明细。
+- 「网络与设置」可为当前已缓存的远程订阅启用每 6、12 或 24 小时自动刷新。默认关闭，程序运行期间检查。更新可能重置旧连接，失败后自动检查会推迟 15 分钟。
+- Android 端的快捷开关、诊断和应用管理见 [手机端说明](PathDial.Android/README.md)。
 
 ## 使用场景
 
@@ -28,7 +36,7 @@ Android 10 及以上支持 arm64-v8a 和 x86_64。当前 APK 沿用本机测试�
 
 点击上方链接下载 Windows 便携版。升级前请从托盘退出旧版。完整解压后打开 `PathDial.exe`，出现 Windows 用户账户控制提示时请选择「是」。标准包包括 .NET 桌面运行时、Mihomo 和 ProxiFyre 联网安装程序。新电脑安装步骤、各引擎的前置条件和再分发说明见 [前置条件与随包分发](PREREQUISITES.md)。
 
-首启可以导入当前 Windows 用户的 VPN++ 设置。在「网络与设置」中可保存多个订阅，点击「使用」切换并恢复该订阅上次选择的节点。切换或刷新前请先断开代理。
+首启可以导入当前 Windows 用户的 VPN++ 设置。在「网络与设置」中可保存多个订阅，点击「使用」切换并恢复该订阅上次选择的节点。当前源码支持使用 Mihomo 热重载更新或切换订阅，已有连接可能中断。
 
 本地订阅按原路径读取。远程地址和已验证的订阅缓存由当前用户的 DPAPI 加密保存。启动时优先使用缓存，首次加载或缺少可用缓存时下载。点击当前订阅的「刷新」可获取最新节点，刷新失败会保留原有节点和缓存。
 

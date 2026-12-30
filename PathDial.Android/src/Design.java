@@ -22,7 +22,16 @@ abstract class Design extends Activity {
         return bg;
     }
     void click(View v, Runnable action) {
-        v.setOnClickListener(t -> action.run());
+        v.setOnClickListener(t -> {
+            if (action == null) return;
+            if (t instanceof TextView) {
+                t.animate().cancel();
+                t.setScaleX(.94f);
+                t.setScaleY(.94f);
+                t.animate().scaleX(1f).scaleY(1f).setDuration(155).start();
+            }
+            action.run();
+        });
         v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x2affffff),
                 null, shape(Color.WHITE, 14, 0)));
     }
@@ -62,8 +71,47 @@ abstract class Design extends Activity {
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return t;
     }
+    // Keep the text for measurement and accessibility, even while drawing the spinner.
+    private final class ActionLabel extends TextView {
+        private boolean loading;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        ActionLabel() {
+            super(Design.this);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(dp(2));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (!loading) { super.onDraw(canvas); return; }
+            float x = getWidth()/2f, y = getHeight()/2f;
+            float radius = Math.min(dp(9), Math.min(x, y) - dp(3));
+            paint.setColor(getCurrentTextColor());
+            float angle = (android.os.SystemClock.uptimeMillis() % 900L) * .4f;
+            canvas.drawArc(x-radius, y-radius, x+radius, y+radius, angle, 265, false, paint);
+            if (isShown()) postInvalidateOnAnimation();
+        }
+    }
+
+    TextView loading(TextView button, boolean active) {
+        ActionLabel label = (ActionLabel)button;
+        if (label.loading != active) {
+            label.loading = active;
+            label.setEnabled(!active);
+            if (android.os.Build.VERSION.SDK_INT >= 30)
+                label.setStateDescription(active ? "处理中" : null);
+            label.invalidate();
+        }
+        return button;
+    }
+
     TextView action(String s, boolean primary, Runnable callback) {
-        TextView v = label(s, 14, primary ? BG : MINT, true);
+        TextView v = new ActionLabel();
+        v.setText(s);
+        v.setTextSize(14);
+        v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        v.setTextColor(primary ? BG : MINT);
         v.setGravity(Gravity.CENTER);
         v.setMinHeight(dp(44));
         pad(v, 13, 9);
@@ -126,7 +174,7 @@ abstract class Design extends Activity {
         };
     }
 
-    View power(boolean online, String text, Runnable tap) {
+    View power(boolean online, String text, boolean busy, Runnable tap) {
         LinearLayout ring = new LinearLayout(this) {
             @Override protected void dispatchDraw(Canvas c) {
                 float cx = getWidth()/2f, cy = getHeight()/2f;
@@ -155,7 +203,11 @@ abstract class Design extends Activity {
         ring.setGravity(Gravity.CENTER);
         ring.setMinimumHeight(dp(188));
         int color = online ? BG : MINT;
-        ring.addView(glyph(0, color), dp(40), dp(40));
+        if (busy) {
+            ProgressBar progress = new ProgressBar(this);
+            progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(color));
+            ring.addView(progress, dp(40), dp(40));
+        } else ring.addView(glyph(0, color), dp(40), dp(40));
         TextView title = label(text, 15, color, true);
         title.setGravity(Gravity.CENTER);
         add(ring, title, 7);

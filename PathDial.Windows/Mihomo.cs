@@ -684,6 +684,36 @@ internal sealed class Mihomo : IKernel
         }
     }
 
+    public async Task<IReadOnlyList<ActiveConnection>> ConnectionsAsync(CancellationToken cancellation)
+    {
+        var data = await ApiAsync(HttpMethod.Get, "/connections", null, cancellation);
+        if (!data.TryGetProperty("connections", out var list) || list.ValueKind != JsonValueKind.Array) return [];
+        var apps = appRoutes.Values.ToDictionary(r => r.Selector, r => r.App.Name);
+        var names = AllNodes.DistinctBy(n => n.WireName).ToDictionary(n => n.WireName, n => n.Name);
+        var result = new List<ActiveConnection>();
+        foreach (var entry in list.EnumerateArray())
+        {
+            if (!entry.TryGetProperty("metadata", out var meta) || meta.ValueKind != JsonValueKind.Object) continue;
+            string Field(string key) => meta.TryGetProperty(key, out var value) ? value.ToString() : "";
+            long Bytes(string key) => entry.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number
+                && value.TryGetInt64(out var amount) ? amount : 0;
+            var host = Field("host");
+            if (host.Length == 0) host = Field("destinationIP");
+            var app = apps.GetValueOrDefault(Field("inboundName"), "共享入口");
+            var node = "未知";
+            if (entry.TryGetProperty("chains", out var chains) && chains.ValueKind == JsonValueKind.Array)
+                foreach (var item in chains.EnumerateArray())
+                {
+                    var name = item.ToString();
+                    if (apps.TryGetValue(name, out var owner)) app = owner;
+                    if (names.TryGetValue(name, out var display)) node = display;
+                }
+            result.Add(new(app, host + ":" + Field("destinationPort"), Field("network").ToUpperInvariant(),
+                node, Bytes("upload"), Bytes("download")));
+        }
+        return result;
+    }
+
     public async Task<Traffic> TrafficAsync(CancellationToken cancellation)
     {
         var data = await ApiAsync(HttpMethod.Get, "/connections", null, cancellation);

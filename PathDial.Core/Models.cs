@@ -173,6 +173,8 @@ public sealed record Settings
     public string Mihomo { get; init; } = "";
     public string Proxifyre { get; init; } = "";
     public Subscription? Subscription { get; init; }
+    public int RefreshHours { get; init; }
+    public IReadOnlyList<StrategyMember> FavoriteNodes { get; init; } = [];
     public string SubscriptionName { get; init; } = "";
     public string SubscriptionId { get; init; } = "";
     [JsonIgnore]
@@ -187,6 +189,7 @@ public sealed record Settings
         var current = ordered.FirstOrDefault();
         return this with
         {
+            FavoriteNodes = FavoriteNodes.Where(f => ordered.Any(p => p.EffectiveId == f.SubscriptionId)).ToArray(),
             Subscription = current?.Source, SubscriptionName = current?.Name ?? "",
             SubscriptionId = current?.Id ?? "",
             Node = current?.Node ?? "", OtherSubscriptions = ordered.Skip(1).ToArray()
@@ -259,6 +262,7 @@ public sealed record Node(string Name, string Protocol, string? Provider = null,
     public string WireName => InternalName.Length > 0 ? InternalName : Name;
 }
 public sealed record GroupStatus(string GroupId, string ActiveSubscriptionId, string ActiveNodeName, int? Delay);
+public sealed record ActiveConnection(string Application, string Destination, string Network, string Node, long Upload, long Download);
 public sealed record Traffic(int Count = 0, long Upload = 0, long Download = 0);
 public sealed record EngineStatus(IReadOnlyDictionary<string, int> Counts, string Message = "");
 public enum SessionState { Disconnected, Connected, Blocked, Faulted }
@@ -271,6 +275,8 @@ public interface IKernel : IAsyncDisposable
     bool SupportsHotReload => false;
     bool Alive { get; }
     Task SelectAsync(string node, bool resetConnections, CancellationToken cancellation);
+    Task<IReadOnlyList<ActiveConnection>> ConnectionsAsync(CancellationToken cancellation) =>
+        Task.FromResult<IReadOnlyList<ActiveConnection>>([]);
     Task<Traffic> TrafficAsync(CancellationToken cancellation);
     Task<int?> ProbeAsync(Node node, CancellationToken cancellation);
     Task ReloadAsync(Settings settings, CancellationToken cancellation, bool refresh = false) =>

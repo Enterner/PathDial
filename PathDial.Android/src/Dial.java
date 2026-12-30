@@ -16,6 +16,28 @@ public final class Dial extends Application {
     final Handler main = new Handler(Looper.getMainLooper());
     final ExecutorService serial = Executors.newSingleThreadExecutor();
     private final ExecutorService tests = Executors.newFixedThreadPool(8);
+    private final Map<String,Deque<Integer>> historyByNode = new LinkedHashMap<>();
+    synchronized String latencyHistory(String name) {
+        Deque<Integer> recent = historyByNode.get(name);
+        if (recent == null) return "暂无测速记录";
+        List<String> labels = new ArrayList<>();
+        int failures = 0;
+        for (int ms : recent) {
+            if (ms <= 0) failures++;
+            labels.add(ms <= 0 ? "超时" : ms + " ms");
+        }
+        return "最近 " + labels.size() + " 次 · " + failures + " 次失败\n" + String.join(" / ", labels);
+    }
+    private synchronized void recordDelay(String name, int ms) {
+        Deque<Integer> recent = historyByNode.computeIfAbsent(name, key -> new ArrayDeque<>());
+        if (recent.size() >= 8) recent.removeFirst();
+        recent.addLast(ms);
+        delays.put(name, ms > 0 ? ms : -1);
+    }
+    private synchronized void clearDelays() {
+        historyByNode.clear();
+        delays.clear();
+    }
     private final Map<String,Integer> delays = new ConcurrentHashMap<>();
     private final Map<String, Core.GroupHit> groupHits = new ConcurrentHashMap<>();
     private volatile String lastActiveHit = "";
@@ -27,12 +49,32 @@ public final class Dial extends Application {
     volatile long checkedAt;
     private final Set<String> pendingTests = ConcurrentHashMap.newKeySet();
     Listener listener;
+    QuickTile tile;
+    static final String[] PROBES = {"https://www.gstatic.com/generate_204",
+            "https://cp.cloudflare.com/generate_204", "https://www.google.com/generate_204"};
+
+    int probeIndex() {
+        int index = getSharedPreferences("options", 0).getInt("probe", 0);
+        return index >= 0 && index < PROBES.length ? index : 0;
+    }
+
+    void changeProbe(int index) {
+        job("切换测速地址", () -> {
+            getSharedPreferences("options", 0).edit().putInt("probe", index).apply();
+            probe++;
+            cancelTests();
+            clearDelays();
+            if (service == null) release();
+            health = "";
+            checkHealth();
+        });
+    }
     private final Runnable reportTests = () -> {
         if (listener != null) listener.update(true);
     };
     private volatile JSONObject state = new JSONObject();
     private Vault vault;
-    private Core core;
+    private volatile Core core;
     volatile Tunnel service;
     volatile String busy = "读取本机配置";
     volatile String error = "";
@@ -83,7 +125,10 @@ public final class Dial extends Application {
             if (!main.hasCallbacks(reportTests)) main.postDelayed(reportTests, 120);
             return;
         }
-        main.post(() -> { if (listener != null) listener.update(partial); });
+        main.post(() -> {
+            if (listener != null) listener.update(false);
+            if (tile != null) tile.refresh();
+        });
     }
 
     synchronized void event(String message) {
@@ -98,7 +143,9 @@ public final class Dial extends Application {
 
     // All session changes and result publication run on serial. The request itself
     // must never block stop, a node switch, or a route change.
-    void checkHealth() {
+    void checkHealth() { checkHealth(0); }
+
+    void checkHealth(int retries) {
         Core active = core;
         if (!connected() || active == null) return;
         int id = ++probe;
@@ -114,13 +161,16 @@ public final class Dial extends Application {
         changed(true);
         healthWorker.execute(() -> {
             if (probe != id) return;
-            int ms = active.delay(wire);
+            int ms = active.delay(wire, PROBES[probeIndex()]);
             serial.execute(() -> {
                 if (probe != id || !connected() || core != active || !node().equals(currentNode) || !selectedGroupId().isEmpty()) return;
                 health = ms > 0 ? "检测通过" : "检测失败";
                 checkedAt = SystemClock.elapsedRealtime();
-                if (!pendingTests.contains(currentNode)) delays.put(currentNode, ms > 0 ? ms : -1);
+                if (!pendingTests.contains(currentNode)) recordDelay(currentNode, ms);
                 event(ms > 0 ? "节点检测通过 · " + ms + " ms" : "节点检测失败");
+                if (ms <= 0 && retries > 0) main.postDelayed(() -> serial.execute(() -> {
+                    if (probe == id && core == active && connected()) checkHealth(retries - 1);
+                }), 5000);
                 changed(true);
                 Tunnel t = service;
                 if (t != null) main.post(t::notifyState);
@@ -128,12 +178,56 @@ public final class Dial extends Application {
         });
     }
 
+    volatile boolean readingConnections;
+    volatile String diagnosing = "";
+
+    void connections(Map<String,String> labels, java.util.function.Consumer<String> display) {
+        Core active = core;
+        if (!connected() || active == null || readingConnections) return;
+        readingConnections = true;
+        changed(true);
+        tests.execute(() -> {
+            try {
+                String report = active.connectionReport(labels);
+                main.post(() -> { if (active == core && connected()) display.accept(report); });
+            } catch (Exception e) { hint("读取活跃连接失败，请重试"); }
+            finally { readingConnections = false; changed(true); }
+        });
+    }
+
+    void diagnoseApp(String pkg, java.util.function.Consumer<String> display) {
+        Core active = core;
+        if (locked() || !connected() || active == null) { hint("请先连接 VPN"); return; }
+        if (!apps().contains(pkg)) { hint("该应用的代理开关已关闭"); return; }
+        String route = route(pkg);
+        String target = route.isEmpty() ? activeWireTarget() : route;
+        String url = PROBES[probeIndex()];
+        if (!diagnosing.isEmpty()) { hint("正在检测应用线路"); return; }
+        diagnosing = pkg;
+        changed(true);
+        tests.execute(() -> {
+            int ms;
+            try { ms = active.delay(target, url); }
+            finally { diagnosing = ""; changed(true); }
+            main.post(() -> {
+                if (core != active || !connected() || !apps().contains(pkg) || !route.equals(route(pkg))
+                        || (route.isEmpty() && !target.equals(activeWireTarget()))) return;
+                display.accept("VPN 已连接 · 应用已启用\n" + Uri.parse(url).getHost()
+                        + (ms > 0 ? " 可达 · " + ms + " ms" : " 检测失败")
+                        + "\n仅检测配置线路到测速地址的连通性，无法证明应用实际请求成功。");
+            });
+        });
+    }
+
+    private final java.util.concurrent.atomic.AtomicBoolean polling = new java.util.concurrent.atomic.AtomicBoolean();
     void pollGroupHits() {
         Core active = core;
         JSONArray gList = groups();
-        if (!connected() || active == null || gList.length() == 0) return;
+        if (!connected() || active == null || gList.length() == 0 || !polling.compareAndSet(false, true)) return;
         healthWorker.execute(() -> {
-            Map<String, Core.GroupHit> fresh = active.queryGroupHits(gList);
+            Map<String, Core.GroupHit> fresh;
+            try { fresh = active.queryGroupHits(gList); }
+            finally { polling.set(false); }
             serial.execute(() -> {
                 if (!connected() || core != active) return;
                 boolean uiChanged = false;
@@ -186,15 +280,24 @@ public final class Dial extends Application {
 
     boolean locked() { return !ready || !busy.isEmpty(); }
     boolean connected() { return connectedAt != 0; }
-    void job(String label, Job action) {
+    private volatile String busyTarget = "";
+
+    boolean working(String target) {
+        return !busy.isEmpty() && busyTarget.equals(target);
+    }
+
+    void job(String label, Job action) { job(label, "", action); }
+
+    private void job(String label, String target, Job action) {
         if (locked()) { hint("请等待当前操作完成"); return; }
+        busyTarget = target;
         busy = label;
         error = "";
         changed(false);
         serial.execute(() -> {
             try { action.run(); }
             catch (Exception e) { fail(e, label + "失败，请检查网络或配置"); }
-            finally { busy = ""; changed(false); }
+            finally { busyTarget = ""; busy = ""; changed(false); }
         });
     }
 
@@ -341,7 +444,7 @@ public final class Dial extends Application {
     }
 
     void saveApp(String pkg, boolean keep, String wire) {
-        job("保存应用", () -> {
+        job("保存应用", (library().contains(pkg) && keep ? "route:" : "app:") + pkg, () -> {
             Set<String> saved = library();
             Set<String> active = apps();
             if (keep) saved.add(pkg);
@@ -406,7 +509,17 @@ public final class Dial extends Application {
         return new ArrayList<>(result);
     }
 
-    void updateTraffic(long tx, long rx) {
+    private long txBase, rxBase;
+
+    synchronized void restartTrafficCounters() {
+        txBase = txBytes;
+        rxBase = rxBytes;
+        lastSampleAt = 0;
+    }
+
+    synchronized void updateTraffic(long tx, long rx) {
+        tx += txBase;
+        rx += rxBase;
         long now = SystemClock.elapsedRealtime();
         if (lastSampleAt > 0 && now > lastSampleAt) {
             long elapsed = now - lastSampleAt;
@@ -530,7 +643,7 @@ public final class Dial extends Application {
     }
 
     void setAppSelected(String pkg, boolean selected) {
-        job("更新应用", () -> {
+        job("更新应用", "app:" + pkg, () -> {
             Set<String> set = apps();
             if (selected) set.add(pkg); else set.remove(pkg);
             JSONArray nextPresets = copyPresetsWith(currentPresetId(), null, set);
@@ -542,7 +655,7 @@ public final class Dial extends Application {
     enum Scope { GLOBAL, PRESET, INHERIT }
 
     void setAppDeps(String pkg, Collection<String> deps, boolean alsoSelectApp, Scope scope) {
-        job("保存依赖", () -> {
+        job("保存依赖", "app:" + pkg, () -> {
             JSONObject nextDeps = new JSONObject(appDepsMap().toString());
             LinkedHashSet<String> clean = new LinkedHashSet<>(deps);
             clean.remove(pkg);
@@ -572,7 +685,7 @@ public final class Dial extends Application {
 
     void switchPreset(String id, boolean allowDisconnect) {
         if (id.equals(currentPresetId())) return;
-        job("切换预设", () -> {
+        job("切换预设", "preset", () -> {
             if (connected() && presetEmpty(id) && !allowDisconnect) throw new Core.Problem("请先断开连接");
             commit(profiles(), current(), presets(), id, appDepsMap());
             lastActiveHit = "";
@@ -651,7 +764,7 @@ public final class Dial extends Application {
     }
 
     void add(String name, String url, Uri file) {
-        job("导入订阅", () -> {
+        job("导入订阅", "import", () -> {
             if (file == null) Core.validate(url);
             String id = UUID.randomUUID().toString();
             JSONObject p = new JSONObject().put("id", id).put("name", name).put("url", url);
@@ -664,8 +777,31 @@ public final class Dial extends Application {
         });
     }
 
+    private long nextRefreshCheck;
+    int refreshHours() {
+        return getSharedPreferences("options", 0).getInt("hours", 0);
+    }
+
+    void setRefreshHours(int hours) {
+        getSharedPreferences("options", 0).edit().putInt("hours", hours).apply();
+        nextRefreshCheck = 0;
+    }
+
+    void refreshIfDue() {
+        long now = SystemClock.elapsedRealtime();
+        if (now < nextRefreshCheck || locked() || remaining != 0 || service != null) return;
+        nextRefreshCheck = now + 60000;
+        int hours = refreshHours();
+        if (hours <= 0) return;
+        JSONObject p = active();
+        if (!p.has("cache") || p.optString("url").isEmpty() ||
+                !RuntimePolicy.refreshDue(hours, p.optLong("updated"), System.currentTimeMillis())) return;
+        nextRefreshCheck = now + 900000;
+        refresh(current(), p.optString("name"), p.optString("url"));
+    }
+
     void refresh(String id, String name, String url) {
-        job("更新订阅", () -> {
+        job("更新订阅", "refresh:" + id, () -> {
             Core.validate(url);
             JSONObject p = new JSONObject(profile(id).toString()).put("name", name).put("url", url);
             replaceProfile(p, current());
@@ -689,6 +825,7 @@ public final class Dial extends Application {
         String cache = UUID.randomUUID().toString();
         String previous = p.optString("cache");
         boolean activate = current().isEmpty() || id.equals(current()) || node().isEmpty();
+        String changes = "";
         try (Core candidate = new Core(this, raw)) {
             JSONArray list = candidate.nodes;
             String selected = list.getJSONObject(0).getString("name");
@@ -696,6 +833,21 @@ public final class Dial extends Application {
                 if (list.getJSONObject(i).getString("name").equals(p.optString("node"))) selected = p.getString("node");
             }
             candidate.select(selected);
+            if (!previous.isEmpty()) {
+                Set<String> removed = new HashSet<>();
+                JSONArray old = p.optJSONArray("nodes");
+                for (int i = 0; old != null && i < old.length(); i++) removed.add(old.getJSONObject(i).getString("name"));
+                int added = 0;
+                for (int i = 0; i < list.length(); i++) if (!removed.remove(list.getJSONObject(i).getString("name"))) added++;
+                int affected = 0;
+                String prefix = Core.prefixFor(id);
+                for (String pkg : library()) {
+                    String wire = route(pkg);
+                    if (wire.startsWith(prefix) && removed.contains(wire.substring(prefix.length()))) affected++;
+                }
+                changes = " · 新增 " + added + "，移除 " + removed.size()
+                        + (affected == 0 ? "" : "，" + affected + " 个应用线路失效");
+            }
             JSONObject valid = new JSONObject(p.toString()).put("cache", cache)
                     .put("updated", System.currentTimeMillis()).put("nodes", list).put("node", selected);
             if (usage != null) valid.put("usage", usage);
@@ -711,11 +863,12 @@ public final class Dial extends Application {
             if (!activate) hotReloadCoreIfAlive();
             vault.remove(previous);
         }
-        hint("已保存 " + p.getString("name"));
+        if (!changes.isEmpty()) event("订阅更新" + changes);
+        hint("已保存 " + p.getString("name") + changes);
     }
 
     void choose(String id) {
-        job("切换订阅", () -> {
+        job("切换订阅", "use:" + id, () -> {
             if (!profile(id).has("cache")) throw new Core.Problem("请先更新该订阅");
             commit(profiles(), id, presets(), currentPresetId(), appDepsMap());
             resetCore();
@@ -724,7 +877,7 @@ public final class Dial extends Application {
     }
 
     void remove(String id) {
-        job("删除订阅", () -> {
+        job("删除订阅", "delete:" + id, () -> {
             JSONArray next = new JSONArray();
             JSONArray old = profiles();
             for (int i = 0; i < old.length(); i++) {
@@ -764,7 +917,7 @@ public final class Dial extends Application {
 
     void select(String name) {
         if (name.equals(node()) && selectedGroupId().isEmpty()) return;
-        job("切换节点", () -> {
+        job("切换节点", "node:" + name, () -> {
             JSONObject old = active();
             JSONObject p = new JSONObject(old.toString()).put("node", name);
             String wire = Core.prefixFor(current()) + name;
@@ -789,7 +942,7 @@ public final class Dial extends Application {
 
     void selectGroup(String groupId) {
         if (groupId.equals(selectedGroupId())) return;
-        job("切换策略组", () -> {
+        job("切换策略组", "group:" + groupId, () -> {
             String wire = Core.groupWireName(groupId);
             if (core != null && core.alive()) core.select(wire);
             JSONArray nextPresets = updatePresetSelectedGroup(currentPresetId(), groupId);
@@ -806,7 +959,7 @@ public final class Dial extends Application {
     }
 
     void saveGroup(JSONObject group, boolean isNew) {
-        job(isNew ? "新建策略组" : "更新策略组", () -> {
+        job(isNew ? "新建策略组" : "更新策略组", isNew ? "newGroup" : "editGroup:" + group.optString("id"), () -> {
             JSONArray nextPresets = new JSONArray(presets().toString());
             String gId = group.getString("id");
             for (int i = 0; i < nextPresets.length(); i++) {
@@ -833,7 +986,7 @@ public final class Dial extends Application {
     }
 
     void importGroupFromPreset(JSONObject source) {
-        job("添加策略组", () -> {
+        job("添加策略组", "importGroup", () -> {
             JSONObject copy = new JSONObject(source.toString());
             copy.put("id", UUID.randomUUID().toString());
             Set<String> existingNames = new HashSet<>();
@@ -862,7 +1015,7 @@ public final class Dial extends Application {
     }
 
     void deleteGroup(String groupId) {
-        job("删除策略组", () -> {
+        job("删除策略组", "removeGroup:" + groupId, () -> {
             JSONArray nextPresets = new JSONArray(presets().toString());
             for (int i = 0; i < nextPresets.length(); i++) {
                 JSONObject p = nextPresets.getJSONObject(i);
@@ -988,7 +1141,7 @@ public final class Dial extends Application {
     private void resetCore() {
         probe++;
         cancelTests();
-        delays.clear();
+        clearDelays();
         release();
     }
 
@@ -1009,42 +1162,59 @@ public final class Dial extends Application {
         });
     }
 
-    private void cancelTests() {
+    synchronized void cancelTests() {
         generation++;
         remaining = 0;
         pendingTests.clear();
     }
 
-    void test(Collection<String> requested) {
-        if (remaining != 0) { hint("正在测速"); return; }
+    synchronized void test(Collection<String> requested) {
+        if (locked()) { hint("请等待当前操作完成"); return; }
         if (requested.isEmpty()) { hint("没有可测速的节点"); return; }
-        Set<String> queue = new LinkedHashSet<>(requested);
-        job("准备测速", () -> {
-            Core engine = engine();
-            int batch = ++generation;
-            pendingTests.addAll(queue);
-            remaining = queue.size();
-            changed(true);
-            for (String name : queue) tests.execute(() -> {
-                if (batch != generation) return;
-                int delay = engine.delay(Core.prefixFor(current()) + name);
-                serial.execute(() -> {
+        // Reserve before starting the core so another tap can join during startup.
+        List<String> queue = new ArrayList<>();
+        for (String name : requested) if (pendingTests.add(name)) queue.add(name);
+        if (queue.isEmpty()) return;
+        int batch = generation;
+        remaining = pendingTests.size();
+        error = "";
+        changed(true);
+        serial.execute(() -> {
+            if (batch != generation) return;
+            try {
+                Core engine = engine();
+                String prefix = Core.prefixFor(current());
+                String url = PROBES[probeIndex()];
+                for (String name : queue) tests.execute(() -> {
                     if (batch != generation) return;
-                    pendingTests.remove(name);
-                    delays.put(name, delay <= 0 ? -1 : delay);
-                    if (connected() && core == engine && node().equals(name)) {
-                        probe++;
-                        checkedAt = SystemClock.elapsedRealtime();
-                        health = delay > 0 ? "检测通过" : "检测失败";
-                        event("手动测速 · " + (delay > 0 ? delay + " ms" : "检测失败"));
-                        Tunnel t = service;
-                        if (t != null) main.post(t::notifyState);
-                    }
-                    if (--remaining == 0 && service == null) release();
-                    changed(true);
+                    int delay = engine.delay(prefix + name, url);
+                    serial.execute(() -> finishTest(batch, engine, name, delay));
                 });
-            });
+            } catch (Exception e) {
+                cancelTests();
+                if (service == null) release();
+                fail(e, "准备测速失败");
+                changed(false);
+            }
         });
+    }
+
+    private void finishTest(int batch, Core engine, String name, int delay) {
+        synchronized (this) {
+            if (batch != generation || !pendingTests.remove(name)) return;
+            if (core == engine) recordDelay(name, delay);
+            remaining = pendingTests.size();
+        }
+        if (connected() && core == engine && node().equals(name)) {
+            probe++;
+            checkedAt = SystemClock.elapsedRealtime();
+            health = delay > 0 ? "检测通过" : "检测失败";
+            event("手动测速 · " + (delay > 0 ? delay + " ms" : "检测失败"));
+            Tunnel t = service;
+            if (t != null) main.post(t::notifyState);
+        }
+        if (remaining == 0 && service == null) release();
+        changed(true);
     }
 
     void endSession() {
@@ -1055,6 +1225,7 @@ public final class Dial extends Application {
         cancelTests();
         release();
         connectedAt = 0;
+        txBase = rxBase = 0;
         txBytes = 0;
         rxBytes = 0;
         upSpeed = 0;

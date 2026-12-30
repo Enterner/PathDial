@@ -96,7 +96,7 @@ public sealed class LatencyScheduler(
         }
     }
 
-    public async Task TestAllAsync(IReadOnlyList<Node> nodes)
+    public async Task TestAllAsync(IReadOnlyList<Node> nodes, CancellationToken stopQueue = default)
     {
         int batchGeneration;
         lock (sync)
@@ -114,7 +114,7 @@ public sealed class LatencyScheduler(
                 Task[] active;
                 lock (sync)
                 {
-                    if (batchGeneration != generation || disposed) return;
+                    if (batchGeneration != generation || disposed || stopQueue.IsCancellationRequested) return;
                     while (queue.Count > 0 && running < TotalLimit)
                     {
                         var node = queue.Dequeue();
@@ -127,7 +127,11 @@ public sealed class LatencyScheduler(
                     if (queue.Count == 0) break;
                     await Task.Delay(20);
                 }
-                else await Task.WhenAny(active).ConfigureAwait(false);
+                else
+                {
+                    try { await Task.WhenAny(active).WaitAsync(stopQueue).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (stopQueue.IsCancellationRequested) { return; }
+                }
             }
         }
         finally
@@ -170,9 +174,8 @@ public sealed class LatencyScheduler(
                         if (!cancellation.IsCancellationRequested)
                         {
                             var reading = new LatencyReading(delay, time.GetUtcNow());
-                            var changed = !readings.TryGetValue(node.Name, out var prior) || prior.Milliseconds != delay;
                             readings[node.Name] = reading;
-                            if (changed) Changed?.Invoke(node.Name, reading);
+                            Changed?.Invoke(node.Name, reading);
                         }
                     }
                     FillViewport();

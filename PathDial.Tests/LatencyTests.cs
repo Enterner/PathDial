@@ -6,6 +6,28 @@ namespace PathDial.Tests;
 public sealed class LatencyTests
 {
     [Fact]
+    public async Task StoppingBatchLeavesRunningProbesAndDiscardsQueue()
+    {
+        using var stop = new CancellationTokenSource();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var scheduler = new LatencyScheduler(async (_, token) =>
+        {
+            Interlocked.Increment(ref calls);
+            await release.Task.WaitAsync(token);
+            return 30;
+        });
+        var batch = scheduler.TestAllAsync(Enumerable.Range(1, 200).Select(i => new Node($"n{i}", "TCP")).ToArray(), stop.Token);
+        await UntilAsync(() => Volatile.Read(ref calls) > 0);
+        stop.Cancel();
+        await batch.WaitAsync(TimeSpan.FromSeconds(3));
+        release.SetResult();
+        await UntilAsync(() => scheduler.Get("n1") is not null);
+        Assert.InRange(calls, 1, 32);
+        Assert.Null(scheduler.Get("n200"));
+    }
+
+    [Fact]
     public async Task AutoPrioritizesCurrentAndImmediatelyRefillsFromLatestViewport()
     {
         var started = new ConcurrentQueue<string>();

@@ -21,6 +21,26 @@ public sealed class NodeRow(Node node, string? groupId = null, string? subtitle 
     public bool IsGroup => GroupId is not null;
     public string Name => Node.Name;
     public string Protocol => subtitle ?? (Node.Provider is null ? Node.Protocol : $"{Node.Protocol} · {Node.Provider}");
+    private bool favorite;
+    public bool Favorite
+    {
+        get => favorite;
+        set { favorite = value; Changed(); Changed(nameof(Star)); }
+    }
+    public string Star => Favorite ? "★" : "☆";
+    public bool Failed => LastReading is { Milliseconds: null };
+    public LatencyReading? LastReading { get; private set; }
+    private readonly Queue<int?> history = new();
+    public string History => history.Count == 0 ? "暂无记录" :
+        $"最近 {history.Count} 次（毫秒） · {string.Join(" / ", history.Select(v => v?.ToString() ?? "超时"))}";
+    public void Record(LatencyReading reading)
+    {
+        LastReading = reading;
+        if (history.Count == 8) history.Dequeue();
+        history.Enqueue(reading.Milliseconds);
+        Changed(nameof(History));
+        Delay = reading.Milliseconds is int ms ? $"{ms} ms" : "超时";
+    }
     private bool selected;
     private bool testing;
     private string delay = "未测速";
@@ -221,7 +241,12 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         ToggleCommand = new Command(() => RunAsync(ToggleAsync, tag: "toggle"), () => !busy && (IsActive || HasNodes || settings.Subscription is not null || demo));
         RecoverCommand = new Command(() => RunAsync(async token => { await session.RecoverAsync(token); Status = "代理已恢复。"; }, tag: "recover"), () => !busy && IsBlocked);
         TestOneCommand = new Command(() => TestAsync(false), () => !busy && !testing && SelectedRow is not null && !IsBlocked && LinkOnline);
-        TestAllCommand = new Command(() => TestAsync(true), () => !busy && !testing && HasNodes && !IsBlocked && LinkOnline);
+        TestAllCommand = new Command(() =>
+        {
+            if (batchStop is null) return TestAsync(true);
+            batchStop.Cancel();
+            return Task.CompletedTask;
+        }, () => batchStop is not null || (!busy && !testing && filteredNodes.Count > 0 && !IsBlocked && LinkOnline));
         AdapterCommand = new Command(() => RunAsync(RefreshAdaptersAsync, tag: "adapters"), () => !busy);
         DiagnosticsCommand = new Command(() => RunAsync(RefreshDiagnosticsAsync, tag: "diagnostics"), () => !busy);
         ApplySubnetCommand = new Command(() => RunAsync(async token =>
@@ -242,6 +267,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             (Command)AdapterCommand, (Command)DiagnosticsCommand,
             (Command)ApplySubnetCommand, (Command)ClearSubnetCommand ];
         foreach (var app in settings.ActiveApps) Apps.Add(new(app, ToggleApp));
+        FilterApps();
         foreach (var rule in settings.SubnetRules) Rules.Add(new(rule, ToggleRule));
         SyncStrategyGroupRows();
         if (demo)
@@ -268,6 +294,31 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public ICommand ApplySubnetCommand { get; }
     public ICommand ClearSubnetCommand { get; }
     public ObservableCollection<AppRow> Apps { get; } = [];
+    private string appSearch = "";
+    private bool independentOnly;
+    private IReadOnlyList<AppRow> filteredApps = [];
+    public IReadOnlyList<AppRow> FilteredApps => filteredApps;
+    public string AppSearch
+    {
+        get => appSearch;
+        set { if (appSearch != value) { appSearch = value; Changed(); FilterApps(); } }
+    }
+    public bool IndependentOnly
+    {
+        get => independentOnly;
+        set { if (independentOnly != value) { independentOnly = value; Changed(); FilterApps(); } }
+    }
+    private void FilterApps()
+    {
+        var term = appSearch.Trim();
+        var next = Apps.Where(row => (!independentOnly || row.App.HasRoute) &&
+            (term.Length == 0 || row.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             row.Path.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             row.Status.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (filteredApps.SequenceEqual(next)) return;
+        filteredApps = next;
+        Changed(nameof(FilteredApps));
+    }
     public ObservableCollection<RuleRow> Rules { get; } = [];
     public IReadOnlyList<Choice> Engines { get; } =
     [
@@ -294,6 +345,17 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     }
     public string ActiveGroupId => demo ? settings.ActiveGroupId : session.SelectedGroupId;
     public NodeRow? SelectedRow => ActiveGroupId.Length > 0 ? null : rows.GetValueOrDefault(demo ? settings.Node : session.Selected);
+    internal NodeRow? LocateTarget
+    {
+        get
+        {
+            if (SelectedRow is { } row) return row;
+            if (!demo && session.GroupStatuses.TryGetValue(ActiveGroupId, out var group) &&
+                group.ActiveSubscriptionId == FavoriteScope && rows.TryGetValue(group.ActiveNodeName, out var hit)) return hit;
+            Status = NodeLabel;
+            return null;
+        }
+    }
     public NodeRow? SelectedDropdownRow => ActiveGroupId.Length > 0
         ? dropdownItems.FirstOrDefault(item => item.GroupId == ActiveGroupId)
         : SelectedRow;
@@ -397,7 +459,22 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         ? "尚未添加订阅，支持远程 URL、本地 YAML、节点列表与 Base64。"
         : $"已保存 {1 + settings.OtherSubscriptions.Count} 个订阅 · " +
           (HasNodes ? $"当前 {nodes.Length} 个节点" : "当前订阅尚未加载") +
-          (IsActive ? " · 断开代理后可更改订阅" : "");
+          (IsActive ? " · 支持连接中更新订阅" : "");
+    private DateTime nextRefreshCheck;
+    public IReadOnlyList<Choice> RefreshOptions { get; } =
+        [new("0", "关闭"), new("6", "每 6 小时"), new("12", "每 12 小时"), new("24", "每 24 小时")];
+    public string RefreshInterval
+    {
+        get => settings.RefreshHours.ToString();
+        set
+        {
+            if (int.TryParse(value, out var hours) && hours is 0 or 6 or 12 or 24 && hours != settings.RefreshHours)
+            {
+                SavePreference(settings with { RefreshHours = hours });
+                nextRefreshCheck = default;
+            }
+        }
+    }
     public IReadOnlyList<string> ProbeUrls => Settings.ProbeUrls;
     public string ProbeUrl
     {
@@ -430,6 +507,39 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public bool AppsVisible => Page == 2;
     public bool SubnetVisible => Page == 3;
     public bool SettingsVisible => Page == 4;
+
+    private CancellationTokenSource? batchStop;
+    private bool favoritesOnly, hideFailed, sortDelay;
+    public bool SortDelay
+    {
+        get => sortDelay;
+        set { if (sortDelay != value) { sortDelay = value; Changed(); Filter(); } }
+    }
+    public bool FavoritesOnly
+    {
+        get => favoritesOnly;
+        set { if (favoritesOnly != value) { favoritesOnly = value; Changed(); Filter(); } }
+    }
+    public bool HideFailed
+    {
+        get => hideFailed;
+        set { if (hideFailed != value) { hideFailed = value; Changed(); Filter(); } }
+    }
+    public string NodeCount => $"{filteredNodes.Count} / {nodes.Length} 个节点";
+    public string BatchLabel => batchStop is not null ? "停止排队" : filteredNodes.Count == nodes.Length ? "全部测速" : "测速筛选结果";
+    private string FavoriteScope => settings.Profiles.FirstOrDefault()?.EffectiveId ?? "demo";
+
+    internal void ToggleFavorite(NodeRow row)
+    {
+        if (!CanManageSubscriptions || !nodes.Contains(row)) return;
+        var key = new StrategyMember(FavoriteScope, row.Name);
+        var favorites = settings.FavoriteNodes.ToHashSet();
+        if (!favorites.Remove(key)) favorites.Add(key);
+        try { Persist(settings with { FavoriteNodes = favorites.ToArray() }); }
+        catch (Exception error) { Status = Message(error); return; }
+        row.Favorite = favorites.Contains(key);
+        if (FavoritesOnly) Filter();
+    }
 
     public string Search
     {
@@ -545,11 +655,14 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         var next = settings.WithProfiles(settings.Profiles.Where(item => item.Source != row.Profile.Source));
         if (row.Current && next.Subscription is null && IsActive)
             throw new PathDialException("请先断开代理，再移除最后一个订阅。");
-        Persist(next);
-        if (row.Current && next.Subscription is null && !demo) await session.ResetAsync(token);
+        if (next.Subscription is not null && !demo) await LoadAsync(next, token);
+        else
+        {
+            if (!demo) await session.ResetAsync(token);
+            Persist(next);
+        }
         if (!demo) store.RemoveCache(row.Profile.Source);
         Status = "订阅已移除。";
-        if (next.Subscription is not null) await LoadAsync(next, token);
     }, tag: $"sub-del:{row.Profile.EffectiveId}");
 
     private async Task LoadAsync(Settings requested, CancellationToken cancellation, bool refresh = false)
@@ -576,8 +689,27 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         settings = requested with { Node = session.Selected };
         Changed(nameof(Subscriptions));
         if (settings != previous) store.Save(settings);
-        Search = "";
+        if (requested.Subscription != previous.Subscription)
+        {
+            Search = "";
+            FavoritesOnly = HideFailed = false;
+            nextRefreshCheck = default;
+        }
         Status = $"{(cached ? "已从本地缓存加载" : "已加载")} {session.Nodes.Count} 个节点。";
+        if (refresh && previous.Subscription == requested.Subscription && nodes.Length > 0)
+        {
+            var oldNames = nodes.Select(n => n.Name).ToHashSet();
+            var newNames = session.Nodes.Select(n => n.Name).ToHashSet();
+            var removed = oldNames.Except(newNames).ToHashSet();
+            var affected = settings.ActiveApps.Count(a => a.RouteNode is { } route &&
+                route.SubscriptionId == FavoriteScope && removed.Contains(route.NodeName));
+            Status += $" 新增 {newNames.Except(oldNames).Count()}，移除 {removed.Count}。";
+            if (affected > 0)
+            {
+                Status += $" {affected} 个应用的独立节点已移除。";
+                TrayNotice?.Invoke("请检查应用线路", Status);
+            }
+        }
     }
 
     internal Task SetExecutableAsync(string path, bool mihomo) => ReconfigureAsync(mihomo
@@ -796,6 +928,8 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
 
     private async Task TestAsync(bool all)
     {
+        if (all) batchStop = new();
+        Changed(nameof(BatchLabel));
         testing = true;
         testingTag = all ? "all" : "one";
         var target = all ? null : SelectedRow;
@@ -803,13 +937,17 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         RefreshState();
         try
         {
-            if (all) await scheduler.TestAllAsync(nodes.Select(row => row.Node).ToArray());
+            if (all) await scheduler.TestAllAsync(filteredNodes.Select(row => row.Node).ToArray(), batchStop!.Token);
             else if (target is not null) await scheduler.TestAsync(target.Node);
         }
         finally
         {
             if (target is not null) target.Testing = false;
             testing = false;
+            batchStop?.Dispose();
+            batchStop = null;
+            Changed(nameof(BatchLabel));
+            if (HideFailed || SortDelay) Filter();
             testingTag = null;
             RefreshState();
         }
@@ -837,7 +975,9 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         _ = dispatcher.InvokeAsync(() =>
         {
             if (closing || scheduler.Get(name) != reading || !rows.TryGetValue(name, out var row)) return;
-            row.Delay = reading.Milliseconds is int delay ? $"{delay} ms" : "超时";
+            var wasFailed = row.Failed;
+            row.Record(reading);
+            if (!testing && ((HideFailed && wasFailed != row.Failed) || SortDelay)) Filter();
             if (row == SelectedRow) Changed(nameof(CurrentDelay));
         });
     }
@@ -845,6 +985,18 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     internal void Poll()
     {
         if (closing || busy || ticking) return;
+        if (!demo && !testing && !IsBlocked && LinkOnline && settings.RefreshHours > 0 &&
+            settings.Subscription is { Remote: true } source && DateTime.UtcNow >= nextRefreshCheck)
+        {
+            nextRefreshCheck = DateTime.UtcNow.AddMinutes(1);
+            if (store.LastUpdated(source) is { } last &&
+                DateTime.UtcNow - last.ToUniversalTime() >= TimeSpan.FromHours(settings.RefreshHours))
+            {
+                nextRefreshCheck = DateTime.UtcNow.AddMinutes(15);
+                _ = RunAsync(token => LoadAsync(settings, token, refresh: true), tag: $"sub:{FavoriteScope}");
+                return;
+            }
+        }
         tickTask = PollAsync();
     }
 
@@ -866,7 +1018,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         catch (Exception error) when (error is not OperationCanceledException)
         { if (!closing) Status = Message(error); }
         catch (OperationCanceledException) { }
-        finally { ticking = false; if (!closing) RefreshState(); }
+        finally { ticking = false; if (!closing) RefreshState(poll: true); }
     }
 
     private Task RunAsync(Func<CancellationToken, Task> operation, bool subnetOperation = false, string? tag = null)
@@ -1025,7 +1177,9 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         displayedGeneration = session.Generation;
         scheduler.Reset();
         rows.Clear();
-        nodes = session.Nodes.Select(node => new NodeRow(node)).ToArray();
+        var scope = FavoriteScope;
+        var favorites = settings.FavoriteNodes.Where(f => f.SubscriptionId == scope).Select(f => f.NodeName).ToHashSet();
+        nodes = session.Nodes.Select(node => new NodeRow(node) { Favorite = favorites.Contains(node.Name) }).ToArray();
         foreach (var row in nodes) rows.Add(row.Name, row);
         Changed(nameof(Nodes));
         Filter();
@@ -1048,6 +1202,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
                 busy && busyTag == $"group-del:{g.Id}");
             next[i] = existing;
         }
+        if (strategyGroups.SequenceEqual(next)) return;
         strategyGroups = next;
         Changed(nameof(StrategyGroups));
         Changed(nameof(HasStrategyGroups));
@@ -1081,6 +1236,11 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             };
             items.Add(row);
         }
+        if (dropdownItems.Length == items.Count + nodes.Length &&
+            (nodes.Length == 0 || dropdownItems[items.Count] == nodes[0]) &&
+            items.Select((r, i) => (r.GroupId, r.Name, r.Protocol, r.Delay, r.Selected) ==
+                (dropdownItems[i].GroupId, dropdownItems[i].Name, dropdownItems[i].Protocol, dropdownItems[i].Delay, dropdownItems[i].Selected)).All(equal => equal))
+            return;
         items.AddRange(nodes);
         dropdownItems = items.ToArray();
         Changed(nameof(DropdownItems));
@@ -1090,9 +1250,17 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     private void Filter()
     {
         var term = search.Trim();
-        filteredNodes = term.Length == 0 ? nodes : nodes.Where(row => row.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-            row.Protocol.Contains(term, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var matches = nodes.Where(row => (!favoritesOnly || row.Favorite) && (!hideFailed || !row.Failed) &&
+            (term.Length == 0 || row.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             row.Protocol.Contains(term, StringComparison.OrdinalIgnoreCase)));
+        if (sortDelay) matches = matches.OrderBy(row => row.LastReading?.Milliseconds ?? (row.Failed ? int.MaxValue : int.MaxValue - 1));
+        var next = matches.ToArray();
+        if (filteredNodes.SequenceEqual(next)) { Changed(nameof(NodeCount)); Changed(nameof(BatchLabel)); return; }
+        filteredNodes = next;
         Changed(nameof(FilteredNodes));
+        Changed(nameof(NodeCount));
+        Changed(nameof(BatchLabel));
+        ((Command)TestAllCommand).Refresh();
     }
 
     private void ShowSelected()
@@ -1108,7 +1276,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         Changed(nameof(NodeLabel)); Changed(nameof(CurrentDelay));
     }
 
-    private void RefreshState()
+    private void RefreshState(bool poll = false)
     {
         SyncStrategyGroupRows();
         RebuildDropdownItems();
@@ -1117,12 +1285,13 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             nameof(ActivePresetName), nameof(ActiveGroupId),
             nameof(IsActive), nameof(StateText), nameof(EngineMessage), nameof(Outlet), nameof(Mode), nameof(Egress),
             nameof(HasNodes), nameof(NodeLabel), nameof(CurrentDelay), nameof(EmptyNodesMessage), nameof(SubscriptionStatus),
-            nameof(Subscriptions), nameof(MihomoPath), nameof(ProxiFyrePath), nameof(ProbeUrl),
+            nameof(MihomoPath), nameof(ProxiFyrePath), nameof(ProbeUrl),
             nameof(ConnectionCount), nameof(Upload), nameof(Download), nameof(AutoRecover), nameof(NotifyDrop),
             nameof(MinimizeToTray), nameof(AutoStartEnabled), nameof(CanToggleAutoStart),
             nameof(IsToggling), nameof(IsRecovering), nameof(IsTestingOne), nameof(IsTestingAll),
             nameof(IsApplyingSubnet), nameof(IsClearingSubnet), nameof(IsRefreshingAdapters), nameof(IsCheckingDiagnostics),
             nameof(IsAddingSubscription), nameof(IsImportingSubscription), nameof(IsSavingGroup), nameof(IsImportingGroup) }) Changed(property);
+        if (!poll) Changed(nameof(Subscriptions));
         ShowSelected();
         foreach (var row in Apps)
         {
@@ -1145,10 +1314,13 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             }
             row.Status = $"{state}  ·  {route}";
         }
+        FilterApps();
         foreach (var command in commands) command.Refresh();
     }
 
-    private static string FormatBytes(long bytes)
+    internal Task<IReadOnlyList<ActiveConnection>> ConnectionsAsync() => session.ConnectionsAsync(lifetime.Token);
+
+    internal static string FormatBytes(long bytes)
     {
         if (bytes < 1024) return $"{bytes} B";
         if (bytes < 1024 * 1024) return $"{bytes / 1024d:N1} KiB";

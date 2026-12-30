@@ -51,6 +51,41 @@ public partial class MainWindow : FluentWindow
         { if (model.ToggleCommand.CanExecute(null)) model.ToggleCommand.Execute(null); }));
         trayMenu.Items.Add("恢复代理", null, (_, _) => Dispatcher.Invoke(() =>
         { if (model.RecoverCommand.CanExecute(null)) model.RecoverCommand.Execute(null); }));
+        var routes = new Forms.ToolStripMenuItem("切换线路");
+        var presets = new Forms.ToolStripMenuItem("切换预设");
+        trayMenu.Items.Add(routes);
+        trayMenu.Items.Add(presets);
+        trayMenu.Opening += (_, _) =>
+        {
+            trayMenu.Items[1].Text = model.PowerLabel;
+            trayMenu.Items[1].Enabled = model.ToggleCommand.CanExecute(null);
+            trayMenu.Items[2].Enabled = model.RecoverCommand.CanExecute(null);
+            routes.Enabled = model.CanManageSubscriptions && model.HasNodes;
+            presets.Enabled = model.CanEditApps;
+            ClearMenu(routes);
+            ClearMenu(presets);
+            foreach (var preset in model.AllPresets)
+                presets.DropDownItems.Add(new Forms.ToolStripMenuItem(preset.Name.Replace("&", "&&"), null,
+                    (_, _) => model.CurrentPresetId = preset.Id) { Checked = preset.Id == model.CurrentPresetId });
+            foreach (var row in model.DropdownItems.Where(r => r.IsGroup || r.Favorite || r == model.SelectedRow)
+                         .Concat(model.Nodes.Where(r => !r.Favorite && r != model.SelectedRow).Take(12)))
+            {
+                var title = (row.IsGroup ? "策略组 · " : row.Favorite ? "★ " : "") + row.Name;
+                routes.DropDownItems.Add(new Forms.ToolStripMenuItem(title.Replace("&", "&&"), null,
+                    async (_, _) => { if (model.DropdownItems.FirstOrDefault(r => r.GroupId == row.GroupId && (r.IsGroup || r == row)) is { } target) await model.ChooseNodeAsync(target); })
+                    { Checked = row == model.SelectedDropdownRow });
+            }
+            routes.DropDownItems.Add("查看全部节点…", null, (_, _) => { ShowWindow(); model.Page = 1; });
+        };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.F || Keyboard.Modifiers != ModifierKeys.Control) return;
+            if (!model.AppsVisible) model.Page = 1;
+            var input = model.AppsVisible ? AppSearchBox : NodeSearch;
+            input.Focus();
+            input.SelectAll();
+            e.Handled = true;
+        };
         trayMenu.Items.Add("退出 PathDial", null, async (_, _) => await ExitAsync());
         trayIcon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         tray = new Forms.NotifyIcon
@@ -423,6 +458,7 @@ public partial class MainWindow : FluentWindow
 
     private async void OnNodeListKey(object sender, System.Windows.Input.KeyEventArgs args)
     {
+        if (args.OriginalSource is DependencyObject source && FindAncestor<Button>(source) is not null) return;
         if (args.Key == Key.Enter && NodeList.SelectedItem is NodeRow row)
         {
             args.Handled = true;
@@ -441,6 +477,32 @@ public partial class MainWindow : FluentWindow
             NodePopup.IsOpen = false;
         }
         await model.ChooseNodeAsync(row);
+    }
+
+    private static void ClearMenu(Forms.ToolStripMenuItem menu)
+    {
+        while (menu.DropDownItems.Count > 0)
+        {
+            var item = menu.DropDownItems[0];
+            menu.DropDownItems.RemoveAt(0);
+            item.Dispose();
+        }
+    }
+
+    private void OnConnections(object sender, RoutedEventArgs args) => Editors.ShowConnections(this, model);
+
+    private void OnFavorite(object sender, RoutedEventArgs args)
+    {
+        args.Handled = true;
+        if (sender is FrameworkElement { Tag: NodeRow row }) model.ToggleFavorite(row);
+    }
+
+    private void OnLocateNode(object sender, RoutedEventArgs args)
+    {
+        if (model.LocateTarget is not { } selected) return;
+        model.Search = "";
+        model.FavoritesOnly = model.HideFailed = false;
+        NodeList.ScrollIntoView(selected);
     }
 
     private async void OnTestNode(object sender, RoutedEventArgs args)

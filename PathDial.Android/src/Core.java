@@ -486,6 +486,31 @@ final class Core implements AutoCloseable {
             throw new Problem("节点切换失败");
     }
 
+    String connectionReport(Map<String,String> labels) throws Exception {
+        JSONArray open = request("/connections", null, 2000).optJSONArray("connections");
+        if (open == null || open.length() == 0) return "暂无活跃连接";
+        StringBuilder report = new StringBuilder("共 " + open.length() + " 条活跃连接，最多显示 100 条。共享线路无法区分应用。\n");
+        for (int i = 0; i < Math.min(open.length(), 100); i++) {
+            JSONObject item = open.optJSONObject(i);
+            if (item == null) continue;
+            JSONObject meta = item.optJSONObject("metadata");
+            if (meta == null) continue;
+            String host = meta.optString("host");
+            if (host.isEmpty()) host = meta.optString("destinationIP");
+            JSONArray chains = item.optJSONArray("chains");
+            String node = "未知节点";
+            for (int j = 0; chains != null && j < chains.length(); j++) {
+                String key = chains.optString(j);
+                if (key.startsWith("s_") && labels.containsKey(key)) { node = labels.get(key); break; }
+            }
+            report.append("\n").append(meta.optString("network").toUpperCase(Locale.ROOT))
+                    .append("  ").append(host).append(":").append(meta.optString("destinationPort"))
+                    .append("\n").append(node).append("\n↑ ").append(Dial.formatBytes(item.optLong("upload")))
+                    .append("   ↓ ").append(Dial.formatBytes(item.optLong("download"))).append("\n");
+        }
+        return report.toString();
+    }
+
     void resetConnections() {
         try { request("/connections", null, 1500, true); } catch (Exception ignored) {}
     }
@@ -530,7 +555,7 @@ final class Core implements AutoCloseable {
                 return request("/proxies/" + encoded + "/delay" + query, null, 7000).getInt("delay");
             }
         } catch (Exception e) {
-            android.util.Log.w("PathDial", "Delay test failed for " + name + ": " + e.getMessage());
+            android.util.Log.w("PathDial", "Delay test failed: " + e.getClass().getSimpleName());
             return -1;
         }
     }
