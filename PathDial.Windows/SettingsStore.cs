@@ -91,6 +91,10 @@ public sealed class SettingsStore(string? localAppData = null)
             currentPresetId = presets[0].Id;
         var settings = new Settings
         {
+            RefreshHours = Int(document, "refresh_hours", 0) switch { 6 => 6, 12 => 12, 24 => 24, _ => 0 },
+            FavoriteNodes = Entries(document, "favorite_nodes")
+                .Select(m => new StrategyMember(String(m, "subscription_id"), String(m, "node_name")))
+                .Where(m => m.SubscriptionId.Length > 0 && m.NodeName.Length > 0).Distinct().ToArray(),
             Mihomo = String(document, "mihomo"),
             ProbeUrl = Settings.ProbeUrls.FirstOrDefault(url => url == String(document, "probe_url")) ?? Settings.ProbeUrls[0],
             Proxifyre = String(document, "proxifyre"),

@@ -3,6 +3,7 @@ package io.pathdial.android;
 import android.Manifest;
 import android.app.*;
 import android.content.*;
+import android.content.ClipboardManager;
 import android.content.pm.*;
 import android.graphics.drawable.*;
 import android.net.*;
@@ -30,10 +31,14 @@ public final class MainActivity extends Design implements Dial.Listener {
     private String search = "";
     private final String[] queries = {"", "", "", ""};
     private final int[] positions = new int[4], offsets = new int[4];
-    private int appFilter;
+    private boolean allApps;
     private boolean shownConnected;
     private String shownBusy = "";
-    private boolean systemApps, sortDelay, hideFailed, starredOnly, scanning, nodeVisited;
+    private boolean sortDelay, hideFailed, starredOnly, nodeVisited;
+    private String scanning = "";
+    private ProgressBar activityProgress;
+    private ScrollView subscriptionsScroll;
+    private TextView connectionsButton;
     private LinearLayout filters;
     private TextView totals;
     private String shownPreset = "", shownProfile = "", lastNodeProfile = "";
@@ -45,11 +50,9 @@ public final class MainActivity extends Design implements Dial.Listener {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         dial = (Dial)getApplication();
-        if (saved == null) appFilter = 4;
         if (saved != null) {
             tab = saved.getInt("tab");
-            appFilter = saved.getInt("filter");
-            systemApps = saved.getBoolean("system");
+            allApps = saved.getBoolean("allApps");
             sortDelay = saved.getBoolean("sort");
             hideFailed = saved.getBoolean("hide");
             starredOnly = saved.getBoolean("stars");
@@ -71,8 +74,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     @Override protected void onSaveInstanceState(Bundle data) {
         remember();
         data.putInt("tab", tab);
-        data.putInt("filter", appFilter);
-        data.putBoolean("system", systemApps);
+        data.putBoolean("allApps", allApps);
         data.putBoolean("sort", sortDelay);
         data.putBoolean("hide", hideFailed);
         data.putBoolean("stars", starredOnly);
@@ -119,6 +121,7 @@ public final class MainActivity extends Design implements Dial.Listener {
                 if (now - dial.checkedAt > 90000 && !dial.locked() && dial.remaining == 0)
                     dial.serial.execute(dial::checkHealth);
             }
+            if (tab == 0 && hasWindowFocus()) dial.refreshIfDue();
             handler.postDelayed(this, 1000);
         }
     };
@@ -175,6 +178,17 @@ public final class MainActivity extends Design implements Dial.Listener {
             if (nodeTitle != null && !dial.node().isEmpty()) nodeTitle.setText(dial.activeDisplayLabel());
             if (nodeDelay != null) showActiveLatency(nodeDelay);
         }
+        updateProgress();
+    }
+
+    private void updateProgress() {
+        if (activityProgress == null) return;
+        boolean active = !dial.busy.isEmpty() || (tab == 2 && (loading || !scanning.isEmpty() ||
+                !dial.diagnosing.isEmpty())) || (tab == 1 && dial.remaining > 0);
+        activityProgress.setVisibility(active ? View.VISIBLE : View.GONE);
+        activityProgress.setContentDescription(dial.busy.isEmpty() ? "处理中" : dial.busy);
+        if (connectionsButton != null) loading(connectionsButton, dial.readingConnections);
+        if (presetButton != null) loading(presetButton, dial.working("preset"));
     }
 
     private String presetLabel() {
@@ -184,7 +198,10 @@ public final class MainActivity extends Design implements Dial.Listener {
     }
 
     private void render() {
+        int subscriptionY = subscriptionsScroll == null ? 0 : subscriptionsScroll.getScrollY();
+        subscriptionsScroll = null;
         root.removeAllViews();
+        connectionsButton = null;
         clock = nodeDelay = nodeTitle = testButton = presetButton = null;
         strategyHeader = null;
         rows = null;
@@ -201,13 +218,19 @@ public final class MainActivity extends Design implements Dial.Listener {
             gap(top, 9);
         }
         flex(top, label(tab == 0 ? "PathDial" : TABS[tab], 23, TEXT, true));
+        activityProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        activityProgress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(MINT));
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(20), dp(20));
+        progressParams.rightMargin = dp(10);
+        top.addView(activityProgress, progressParams);
+        if (tab == 0) top.addView(action("诊断", false, this::diagnostics));
         if (tab == 1) {
             testButton = action(testText(), false, this::testVisible);
             top.addView(testButton);
         } else if (tab == 2) {
             presetButton = action(presetLabel(), false, this::openPresetManager);
             top.addView(presetButton);
-        } else if (tab == 3) top.addView(action("＋ 添加", true, () -> edit(null, null)));
+        } else if (tab == 3) top.addView(loading(action("＋ 添加", true, () -> edit(null, null)), dial.working("import")));
         add(root, top, 0);
         content = box(false);
         content.setGravity(Gravity.TOP);
@@ -219,7 +242,12 @@ public final class MainActivity extends Design implements Dial.Listener {
             root.addView(scroll, space);
             if (!dial.error.isEmpty())
                 add(content, label(dial.error, 14, WARN, false), 4);
-            if (tab == 0) dashboard(); else subscriptions();
+            if (tab == 0) dashboard();
+            else {
+                subscriptionsScroll = scroll;
+                subscriptions();
+                if (subscriptionY > 0) scroll.post(() -> scroll.scrollTo(0, subscriptionY));
+            }
             content.addView(new Space(this), 1, dp(20));
         } else {
             root.addView(content, space);
@@ -241,6 +269,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             flex(nav, item);
         }
         add(root, nav, 0);
+        updateProgress();
     }
 
     private TextView metric(LinearLayout row, String caption, String value) {
@@ -269,7 +298,7 @@ public final class MainActivity extends Design implements Dial.Listener {
         hero.setBackground(gradient);
         pad(hero, 5, 10);
         String start = on ? "断开" : (noNode ? "添加订阅" : (noApps ? "选择应用" : "连接"));
-        add(hero, power(on, shownBusy.isEmpty() ? start : shownBusy, this::connect), 0);
+        add(hero, power(on, shownBusy.isEmpty() ? start : shownBusy, !shownBusy.isEmpty(), this::connect), 0);
         String desc = on ? "VPN 已连接 · 仅代理主应用与关联组件" : noNode ? "导入订阅，开始配置代理"
                 : noApps ? "为当前预设选择需要代理的应用" : "已就绪，点击连接启动代理";
         TextView subtitle = label(desc, 13, SUB, false);
@@ -289,6 +318,8 @@ public final class MainActivity extends Design implements Dial.Listener {
         totals.setGravity(Gravity.CENTER);
         if (on) {
             add(hero, totals, 8);
+            connectionsButton = action("查看活跃连接", false, this::showConnections);
+            add(hero, connectionsButton, 8);
             refreshDashboardMetrics();
         }
         hero.addView(new Space(this), 1, dp(8));
@@ -334,6 +365,41 @@ public final class MainActivity extends Design implements Dial.Listener {
         click(row, action);
         add(content, row, 10);
         return row;
+    }
+
+    private void showConnections() {
+        if (dial.readingConnections) return;
+        dial.connections(choices(), report -> {
+            if (isFinishing() || isDestroyed() || dial.listener != this) return;
+            new AlertDialog.Builder(this).setTitle("活跃连接").setMessage(report)
+                .setPositiveButton("刷新", (d, w) -> showConnections()).setNegativeButton("关闭", null).show();
+        });
+        updateProgress();
+    }
+
+    private void diagnostics() {
+        PowerManager power = getSystemService(PowerManager.class);
+        boolean unrestricted = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
+        String status = !dial.connected() ? "未连接" : dial.health.isEmpty() ? "已连接，暂无检测结果" : dial.health;
+        String target = Uri.parse(Dial.PROBES[dial.probeIndex()]).getHost();
+        String report = status + " · " + dial.activeDisplayLabel()
+                + "\n已选应用 " + dial.apps().size() + " 个，关联 " + dial.activeDeps().size() + " 个"
+                + "\n电池优化" + (unrestricted ? "已豁免" : "未豁免")
+                + "\n测速目标 " + target
+                + "\n策略组沿用内核探测结果\n\n最近事件\n" + dial.history();
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("连接诊断").setMessage(report)
+                .setNegativeButton("关闭", null)
+                .setNeutralButton("测速地址", (d, w) -> new AlertDialog.Builder(this)
+                    .setTitle("单节点测速和连接检测")
+                    .setSingleChoiceItems(new String[]{"Google 静态资源", "Cloudflare", "Google"},
+                        dial.probeIndex(), (choice, index) -> {
+                            choice.dismiss();
+                            if (index != dial.probeIndex()) dial.changeProbe(index);
+                        }).show());
+        if (dial.connected()) dialog.setPositiveButton("重新检测", (d, w) -> {
+            if (!dial.locked()) dial.serial.execute(dial::checkHealth);
+        });
+        dialog.show();
     }
 
     private void connect() {
@@ -391,7 +457,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             LinearLayout title = box(true);
             flex(title, line(name, 18, TEXT, true));
             if (active) title.addView(label("当前", 13, MINT, true));
-            else if (valid) title.addView(action("使用", false, () -> dial.choose(id)));
+            else if (valid) title.addView(loading(action("使用", false, () -> dial.choose(id)), dial.working("use:" + id)));
             add(item, title, 0);
             String host = url.isEmpty() ? "本地文件" : Uri.parse(url).getHost();
             add(item, line(host + "  ·  " + (valid ? p.optJSONArray("nodes").length()+" 个节点" : "尚无节点"), 14, SUB, false), 8);
@@ -402,7 +468,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             if (p.has("issue")) add(item, label(p.optString("issue") + (valid ? "，沿用缓存" : "，可重试"), 13, WARN, false), 9);
             LinearLayout actions = box(true);
             if (!url.isEmpty()) {
-                flex(actions, action("更新", false, () -> dial.refresh(id, name, url)));
+                flex(actions, loading(action("更新", false, () -> dial.refresh(id, name, url)), dial.working("refresh:" + id)));
                 gap(actions, 8);
                 flex(actions, action("编辑", false, () -> edit(p, null)));
                 gap(actions, 8);
@@ -411,9 +477,18 @@ public final class MainActivity extends Design implements Dial.Listener {
                     .setTitle("删除订阅？").setMessage("将移除「" + name + "」及其本机节点缓存。")
                     .setPositiveButton("删除", (d, which) -> dial.remove(id)).setNegativeButton("取消", null).show());
             delete.setTextColor(WARN);
-            flex(actions, delete);
+            flex(actions, loading(delete, dial.working("delete:" + id)));
             add(item, actions, 15);
             add(content, item, 13);
+        }
+        if (count > 0) {
+            int hours = dial.refreshHours();
+            add(content, action("当前远程订阅自动更新 · " + (hours == 0 ? "关闭" : "每 " + hours + " 小时"), false, () ->
+                new AlertDialog.Builder(this).setTitle("在连接页空闲且 VPN 断开时更新")
+                    .setItems(new String[]{"关闭", "每 6 小时", "每 12 小时", "每 24 小时"}, (dialog, index) -> {
+                        dial.setRefreshHours(new int[]{0, 6, 12, 24}[index]);
+                        render();
+                    }).show()), 16);
         }
         if (count > 0) add(content, action("从文件导入", false, this::pickFile), 16);
     }
@@ -477,7 +552,7 @@ public final class MainActivity extends Design implements Dial.Listener {
         if (dial.locked()) return;
         LinearLayout form = box(false);
         pad(form, 22, 10);
-        EditText name = input("订阅名称（选填）");
+        EditText name = input("订阅名称 · 选填");
         EditText url = input("https://…");
         url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         url.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -485,6 +560,17 @@ public final class MainActivity extends Design implements Dial.Listener {
         add(form, name, 8);
         if (file == null) {
             add(form, url, 12);
+            add(form, action("从剪贴板粘贴", false, () -> {
+                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+                CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+                String address = text == null ? "" : text.toString().trim();
+                try {
+                    Core.validate(address);
+                    url.setText(address);
+                    url.setSelection(address.length());
+                } catch (Core.Problem invalid) { dial.hint("剪贴板中没有有效的订阅链接"); }
+            }), 8);
             add(form, label("建议使用 HTTPS。地址可能包含密钥，请勿分享。", 13, SUB, false), 12);
         }
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(file != null ? "导入文件" : p == null ? "添加订阅" : "编辑订阅")
@@ -509,7 +595,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     private String summary() {
         if (tab == 1) return dial.nodes().length() + " 个节点  ·  点击切换，点右侧测延迟";
         int depCount = dial.activeDeps().size();
-        return "已存 " + dial.library().size() + " · 开启 " + dial.apps().size() + " · 关联 " + depCount + "  |  点应用管理线路";
+        return "已存 " + dial.library().size() + " · 开启 " + dial.apps().size() + " · 关联 " + depCount;
     }
     private void testVisible() {
         if (dial.remaining != 0) { dial.stopTests(); return; }
@@ -525,18 +611,21 @@ public final class MainActivity extends Design implements Dial.Listener {
     }
     private void showLatency(TextView view, String name) {
         Integer ms = dial.latency(name);
+        loading(view, Integer.valueOf(0).equals(ms));
         view.setText(ms == null ? "测速" : ms == 0 ? "检测中" : ms < 0 ? "失败" : ms + " ms");
         view.setTextColor(ms == null || ms == 0 ? SUB : ms < 0 || ms > 500 ? WARN : MINT);
     }
 
     private void showActiveLatency(TextView view) {
         if (!dial.selectedGroupId().isEmpty()) {
+            loading(view, false);
             Integer ms = dial.activeDelay();
             view.setText(ms == null ? "策略组" : ms + " ms");
             view.setTextColor(ms == null ? MINT : ms > 500 ? WARN : MINT);
             return;
         }
         showLatency(view, dial.node());
+        if ("检测中".equals(dial.health)) loading(view, true);
     }
 
     private void picker() {
@@ -568,10 +657,16 @@ public final class MainActivity extends Design implements Dial.Listener {
         tools.addView(clear, params);
         add(content, tools, 12);
         filters = box(true);
-        HorizontalScrollView options = new HorizontalScrollView(this);
-        options.setHorizontalScrollBarEnabled(false);
-        options.addView(filters);
-        add(content, options, 9);
+        if (tab == 2) {
+            filters.setBackground(shape(PANEL, 14, LINE));
+            pad(filters, 4, 4);
+            add(content, filters, 9);
+        } else {
+            HorizontalScrollView options = new HorizontalScrollView(this);
+            options.setHorizontalScrollBarEnabled(false);
+            options.addView(filters);
+            add(content, options, 9);
+        }
         showOptions();
         list = new ListView(this);
         list.setDivider(null);
@@ -601,7 +696,12 @@ public final class MainActivity extends Design implements Dial.Listener {
         if (tab == 2) loadApps();
         rows.filter();
         restore();
-        if (tab == 1 && !nodeVisited) { nodeVisited = true; locate(false); }
+        if (tab == 1 && !nodeVisited) {
+            nodeVisited = true;
+            if (dial.groups().length() == 0 && !rows.visible.isEmpty() &&
+                    !dial.node().equals(rows.visible.get(0).name)) locate(false);
+            else list.setSelection(0);
+        }
     }
 
     private void option(String text, boolean enabled, Runnable step) {
@@ -618,23 +718,21 @@ public final class MainActivity extends Design implements Dial.Listener {
         chip.setBackground(shape(enabled ? ACTIVE : PANEL, 12, enabled ? 0xff307964 : LINE));
         chip.setTextColor(enabled ? MINT : SUB);
         chip.setSelected(enabled);
-        filters.addView(chip);
-        gap(filters, 6);
+        if (tab == 2) {
+            if (!enabled) chip.setBackground(null);
+            chip.setMinHeight(dp(42));
+            flex(filters, chip);
+        } else {
+            filters.addView(chip);
+            gap(filters, 6);
+        }
     }
 
     private void showOptions() {
         filters.removeAllViews();
         if (tab == 2) {
-            option("我的应用", appFilter == 4, () -> appFilter = 4);
-            String[] modes = {"全部", "已开启", "关联", "直连"};
-            for (int i = 0; i < modes.length; i++) {
-                int choice = i;
-                option(modes[i], appFilter == i, () -> appFilter = choice);
-            }
-            option("系统服务", systemApps, () -> {
-                systemApps = !systemApps;
-                loadApps();
-            });
+            option("我的应用", !allApps, () -> allApps = false);
+            option("全部", allApps, () -> allApps = true);
         } else {
             option("延迟 ↑", sortDelay, () -> sortDelay = !sortDelay);
             option("★ 收藏", starredOnly, () -> starredOnly = !starredOnly);
@@ -671,14 +769,14 @@ public final class MainActivity extends Design implements Dial.Listener {
             importBtn.setTextSize(12);
             importBtn.setMinHeight(dp(34));
             pad(importBtn, 10, 6);
-            bar.addView(importBtn);
+            bar.addView(loading(importBtn, dial.working("importGroup")));
             gap(bar, 6);
         }
         TextView addBtn = action("＋ 新建", true, () -> openStrategyGroupEditor(null));
         addBtn.setTextSize(12);
         addBtn.setMinHeight(dp(34));
         pad(addBtn, 11, 6);
-        bar.addView(addBtn);
+        bar.addView(loading(addBtn, dial.working("newGroup")));
         add(strategyHeader, bar, 0);
 
         JSONArray groups = dial.groups();
@@ -697,10 +795,10 @@ public final class MainActivity extends Design implements Dial.Listener {
             StringBuilder sub = new StringBuilder();
             sub.append(mode).append(" · ").append(mCount).append(" 个节点");
             if (hit != null && !hit.nodeName.isEmpty()) {
-                sub.append(" · 当前：").append(dial.profileName(hit.subId)).append(" / ").append(hit.nodeName);
+                sub.append(" · ").append(hit.nodeName);
                 if (hit.delayMs > 0) sub.append(" · ").append(hit.delayMs).append(" ms");
             } else {
-                sub.append(mCount == 0 ? " · 请添加节点" : " · 待探活");
+                sub.append(mCount == 0 ? " · 请添加节点" : " · 等待检测");
             }
 
             LinearLayout item = card(true, active);
@@ -709,6 +807,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             add(info, line(gName + (active ? "  ·  当前" : ""), 15, active ? MINT : TEXT, true), 0);
             add(info, line(sub.toString(), 12, SUB, false), 4);
             flex(item, info);
+            if (dial.working("group:" + gId)) item.addView(new ProgressBar(this), dp(20), dp(20));
             click(item, () -> dial.selectGroup(gId));
 
             TextView editBtn = action("编辑", false, () -> openStrategyGroupEditor(g));
@@ -716,7 +815,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             editBtn.setMinHeight(dp(32));
             pad(editBtn, 9, 5);
             gap(item, 6);
-            item.addView(editBtn);
+            item.addView(loading(editBtn, dial.working("editGroup:" + gId)));
 
             TextView delBtn = action("删除", false, () -> new AlertDialog.Builder(this)
                     .setTitle("删除策略组？")
@@ -728,12 +827,12 @@ public final class MainActivity extends Design implements Dial.Listener {
             delBtn.setMinHeight(dp(32));
             pad(delBtn, 9, 5);
             gap(item, 5);
-            item.addView(delBtn);
+            item.addView(loading(delBtn, dial.working("removeGroup:" + gId)));
 
             add(strategyHeader, item, 7);
         }
         if (groups.length() > 0) {
-            TextView divider = label("普通节点（单节点模式）", 12, SUB, false);
+            TextView divider = label("普通节点", 12, SUB, false);
             pad(divider, 2, 10);
             add(strategyHeader, divider, 4);
         }
@@ -763,7 +862,7 @@ public final class MainActivity extends Design implements Dial.Listener {
         }
         if (sources.isEmpty()) { dial.hint("其他预设暂无策略组"); return; }
         new AlertDialog.Builder(this)
-                .setTitle("从其他预设添加（复制副本）")
+                .setTitle("从其他预设复制")
                 .setItems(labels.toArray(new String[0]), (d, which) -> dial.importGroupFromPreset(sources.get(which)))
                 .setNegativeButton("取消", null).show();
     }
@@ -776,16 +875,30 @@ public final class MainActivity extends Design implements Dial.Listener {
         pad(form, 18, 10);
         scroll.addView(form);
 
-        EditText nameInput = input("策略组名称（如：AI 主备）");
+        form.setFocusableInTouchMode(true);
+        EditText nameInput = input("策略组名称");
         if (!isNew) nameInput.setText(existing.optString("name"));
         add(form, nameInput, 4);
 
+        List<JSONObject> members = new ArrayList<>();
+        if (!isNew) {
+            JSONArray old = existing.optJSONArray("members");
+            if (old != null) for (int i = 0; i < old.length(); i++) {
+                JSONObject m = old.optJSONObject(i);
+                if (m != null) members.add(m);
+            }
+        }
+
+        MemberList membersContainer = new MemberList(this, dial, scroll, members);
         final String[] mode = { isNew ? "fallback" : ("url-test".equals(existing.optString("mode")) ? "url-test" : "fallback") };
         LinearLayout modeRow = box(true);
-        TextView fbChip = action("故障转移（推荐）", false, null);
-        TextView utChip = action("自动测速（150ms防抖）", false, null);
+        TextView fbChip = action("故障转移", false, null);
+        TextView utChip = action("自动测速", false, null);
         Runnable refreshMode = () -> {
             boolean fb = "fallback".equals(mode[0]);
+            membersContainer.showMode(fb);
+            fbChip.setSelected(fb);
+            utChip.setSelected(!fb);
             fbChip.setBackground(shape(fb ? ACTIVE : PANEL, 12, fb ? 0xff307964 : LINE));
             fbChip.setTextColor(fb ? MINT : SUB);
             utChip.setBackground(shape(!fb ? ACTIVE : PANEL, 12, !fb ? 0xff307964 : LINE));
@@ -799,78 +912,18 @@ public final class MainActivity extends Design implements Dial.Listener {
         refreshMode.run();
         add(form, modeRow, 12);
 
-        List<JSONObject> members = new ArrayList<>();
-        if (!isNew) {
-            JSONArray old = existing.optJSONArray("members");
-            if (old != null) for (int i = 0; i < old.length(); i++) {
-                JSONObject m = old.optJSONObject(i);
-                if (m != null) members.add(m);
-            }
-        }
-
         LinearLayout memberHeader = box(true);
-        flex(memberHeader, label("候选节点（#1 为主节点）", 13, SUB, false));
-        LinearLayout membersContainer = box(false);
-
-        final Runnable[] renderMembers = new Runnable[1];
-        renderMembers[0] = () -> {
-            membersContainer.removeAllViews();
-            if (members.isEmpty()) {
-                add(membersContainer, label("尚未添加节点，请点击「＋ 添加节点」跨订阅选择。", 13, SUB, false), 8);
-                return;
-            }
-            for (int i = 0; i < members.size(); i++) {
-                final int idx = i;
-                JSONObject m = members.get(i);
-                LinearLayout row = card(true, i == 0);
-                pad(row, 10, 8);
-                LinearLayout info = box(false);
-                String prefix = i == 0 ? "#1 主 · " : "#" + (i + 1) + " · ";
-                add(info, line(prefix + m.optString("name"), 14, i == 0 ? MINT : TEXT, i == 0), 0);
-                add(info, line(dial.profileName(m.optString("subId")), 12, SUB, false), 2);
-                flex(row, info);
-
-                if (idx > 0) {
-                    TextView upBtn = action("↑", false, () -> {
-                        Collections.swap(members, idx, idx - 1);
-                        renderMembers[0].run();
-                    });
-                    upBtn.setMinHeight(dp(32));
-                    pad(upBtn, 8, 4);
-                    gap(row, 4);
-                    row.addView(upBtn);
-                }
-                if (idx < members.size() - 1) {
-                    TextView dnBtn = action("↓", false, () -> {
-                        Collections.swap(members, idx, idx + 1);
-                        renderMembers[0].run();
-                    });
-                    dnBtn.setMinHeight(dp(32));
-                    pad(dnBtn, 8, 4);
-                    gap(row, 4);
-                    row.addView(dnBtn);
-                }
-                TextView rmBtn = action("×", false, () -> {
-                    members.remove(idx);
-                    renderMembers[0].run();
-                });
-                rmBtn.setTextColor(WARN);
-                rmBtn.setMinHeight(dp(32));
-                pad(rmBtn, 8, 4);
-                gap(row, 4);
-                row.addView(rmBtn);
-                add(membersContainer, row, 6);
-            }
-        };
-
-        TextView addMemberBtn = action("＋ 添加节点", true, () -> openCrossSubNodePicker(members, renderMembers[0]));
+        flex(memberHeader, label("节点顺序", 13, SUB, false));
+        TextView addMemberBtn = action("＋ 添加节点", true, () -> {
+            nameInput.clearFocus();
+            openCrossSubNodePicker(members, membersContainer::render);
+        });
         addMemberBtn.setTextSize(12);
         addMemberBtn.setMinHeight(dp(34));
         pad(addMemberBtn, 10, 6);
         memberHeader.addView(addMemberBtn);
         add(form, memberHeader, 14);
         add(form, membersContainer, 6);
-        renderMembers[0].run();
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(isNew ? "新建策略组" : "编辑策略组")
@@ -881,7 +934,7 @@ public final class MainActivity extends Design implements Dial.Listener {
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             String title = nameInput.getText().toString().trim();
             if (title.isEmpty()) { nameInput.setError("请输入名称"); return; }
-            if (members.isEmpty()) { dial.hint("请至少添加一个候选节点"); return; }
+            if (members.isEmpty()) { dial.hint("请至少添加一个节点"); return; }
             try {
                 JSONObject out = new JSONObject()
                         .put("id", isNew ? UUID.randomUUID().toString() : existing.getString("id"))
@@ -914,9 +967,29 @@ public final class MainActivity extends Design implements Dial.Listener {
         EditText searchBox = input("搜索节点或协议");
         add(body, searchBox, 8);
 
-        ScrollView listScroll = new ScrollView(this);
-        LinearLayout listHost = box(false);
-        listScroll.addView(listHost);
+        ListView listScroll = new ListView(this);
+        List<String[]> matches = new ArrayList<>();
+        BaseAdapter adapter = new BaseAdapter() {
+            public int getCount() { return Math.max(1, matches.size()); }
+            public String[] getItem(int i) { return matches.isEmpty() ? null : matches.get(i); }
+            public long getItemId(int i) { return i; }
+            public View getView(int i, View recycled, ViewGroup parent) {
+                String[] item = getItem(i);
+                if (item == null) return label("没有匹配的可用节点", 13, SUB, false);
+                CheckBox cb = recycled instanceof CheckBox ? (CheckBox) recycled : new CheckBox(MainActivity.this);
+                cb.setMinHeight(dp(48));
+                cb.setTextColor(TEXT);
+                cb.setText(item[1]);
+                cb.setOnCheckedChangeListener(null);
+                cb.setChecked(selectedKeys.contains(item[0]));
+                cb.setOnCheckedChangeListener((btn, checked) -> {
+                    if (checked) selectedKeys.add(item[0]);
+                    else selectedKeys.remove(item[0]);
+                });
+                return cb;
+            }
+        };
+        listScroll.setAdapter(adapter);
         LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(MATCH_PARENT, dp(300));
         listLp.topMargin = dp(8);
         body.addView(listScroll, listLp);
@@ -951,9 +1024,8 @@ public final class MainActivity extends Design implements Dial.Listener {
         };
 
         renderNodes[0] = () -> {
-            listHost.removeAllViews();
+            matches.clear();
             String q = query[0].trim().toLowerCase(Locale.ROOT);
-            int shown = 0;
             for (int i = 0; i < allProfiles.length(); i++) {
                 JSONObject p = allProfiles.optJSONObject(i);
                 if (p == null || !p.has("cache")) continue;
@@ -969,32 +1041,28 @@ public final class MainActivity extends Design implements Dial.Listener {
                     String nType = n.optString("type");
                     if (!q.isEmpty() && !(nName + " " + nType + " " + sName).toLowerCase(Locale.ROOT).contains(q)) continue;
                     String key = sId + "\0" + nName;
-                    CheckBox cb = new CheckBox(this);
-                    cb.setText(sName + " · " + nName + (nType.isEmpty() ? "" : " (" + nType + ")"));
-                    cb.setTextColor(TEXT);
-                    cb.setChecked(selectedKeys.contains(key));
-                    cb.setOnCheckedChangeListener((btn, checked) -> {
-                        if (checked) selectedKeys.add(key);
-                        else selectedKeys.remove(key);
-                    });
-                    add(listHost, cb, 2);
-                    shown++;
+                    matches.add(new String[]{key, nName + (nType.isEmpty() ? "" : " · " + nType) + (allProfiles.length() > 1 ? " · " + sName : "")});
                 }
             }
-            if (shown == 0) add(listHost, label("没有匹配的可用节点", 13, SUB, false), 10);
+            adapter.notifyDataSetChanged();
+            listScroll.setSelection(0);
         };
 
         searchBox.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            public void afterTextChanged(Editable s) { query[0] = s.toString(); renderNodes[0].run(); }
+            public void afterTextChanged(Editable s) {
+                query[0] = s.toString();
+                handler.removeCallbacks(renderNodes[0]);
+                handler.postDelayed(renderNodes[0], 150);
+            }
         });
 
         renderChips[0].run();
         renderNodes[0].run();
 
         new AlertDialog.Builder(this)
-                .setTitle("跨订阅选择节点")
+                .setTitle("选择节点")
                 .setView(body)
                 .setPositiveButton("确定", (d, w) -> {
                     Set<String> existingSet = new HashSet<>();
@@ -1019,7 +1087,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     // ==================== Preset Switcher & Manager ====================
 
     private void openPresetManager() {
-        if (dial.locked() || scanning) { dial.hint("请等待当前操作完成"); return; }
+        if (dial.locked() || !scanning.isEmpty()) { dial.hint("请等待当前操作完成"); return; }
         JSONArray all = dial.presets();
         String currentId = dial.currentPresetId();
 
@@ -1095,7 +1163,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     private void openCreatePresetDialog() {
         LinearLayout form = box(false);
         pad(form, 20, 10);
-        EditText nameInput = input("预设名称（如：办公、影音）");
+        EditText nameInput = input("预设名称");
         CheckBox copyBox = new CheckBox(this);
         copyBox.setText("复制当前预设「" + dial.presetName() + "」的应用、线路与策略组");
         copyBox.setTextColor(SUB);
@@ -1201,7 +1269,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     }
 
     private void chooseApp(AppInfo app) {
-        if (dial.locked() || scanning) { dial.hint("请等待当前操作完成"); return; }
+        if (dial.locked() || !scanning.isEmpty()) { dial.hint("请等待当前操作完成"); return; }
         if (!dial.library().contains(app.pkg)) {
             if (dial.activeDeps().contains(app.pkg)) {
                 new AlertDialog.Builder(this).setTitle(app.name + " · 关联中")
@@ -1221,11 +1289,20 @@ public final class MainActivity extends Design implements Dial.Listener {
 
     private void manageApp(AppInfo app) {
         if (!dial.library().contains(app.pkg)) { chooseApp(app); return; }
-        String[] options = {"选择线路 · " + routeLabel(app.pkg), "管理关联依赖", "查看包名", "从我的应用移除"};
+        String[] options = {"选择线路 · " + routeLabel(app.pkg), "管理关联依赖", "查看包名", "从我的应用移除", "诊断应用线路"};
         new AlertDialog.Builder(this).setTitle(app.name).setItems(options, (d,i) -> {
             if (i == 0) pickRoute(app);
             if (i == 1) openDepsEditor(app);
             if (i == 2) packageDetails(app.pkg, routeLabel(app.pkg));
+            if (i == 4) {
+                if (!rows.routes.containsKey(dial.route(app.pkg))) { dial.hint("线路失效，请重新选择"); return; }
+                String route = routeLabel(app.pkg);
+                dial.diagnoseApp(app.pkg, report -> {
+                    if (isFinishing() || isDestroyed() || dial.listener != this) return;
+                    new AlertDialog.Builder(this).setTitle(app.name + " · " + route).setMessage(report)
+                        .setPositiveButton("关闭", null).show();
+                });
+            }
             if (i == 3) new AlertDialog.Builder(this).setTitle("移除 " + app.name + "？")
                 .setMessage("将清除该应用的独立线路。若有其他主应用关联它，将恢复跟随关联来源。")
                 .setNegativeButton("取消",null).setPositiveButton("移除",(a,b) -> dial.saveApp(app.pkg,false,"")).show();
@@ -1259,6 +1336,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     }
 
     private void pickRoute(AppInfo app) {
+        String current = dial.route(app.pkg);
         Map<String,String> choices = choices();
         List<String> keys = new ArrayList<>();
         LinearLayout layout = box(false);
@@ -1282,7 +1360,7 @@ public final class MainActivity extends Design implements Dial.Listener {
                     labels.add(e.getValue());
                 }
             labels.notifyDataSetChanged();
-            int index = keys.indexOf(dial.route(app.pkg));
+            int index = keys.indexOf(current);
             if (index >= 0) list.setItemChecked(index,true);
         };
         query.addTextChangedListener(new TextWatcher() {
@@ -1291,11 +1369,11 @@ public final class MainActivity extends Design implements Dial.Listener {
             public void afterTextChanged(Editable s) { refresh.run(); }
         });
         refresh.run();
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(app.name+" · 代理线路")
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(app.name + " · 代理线路")
             .setView(layout).setNegativeButton("取消",null).create();
         list.setOnItemClickListener((v,row,index,id) -> {
             dialog.dismiss();
-            if (!keys.get(index).equals(dial.route(app.pkg))) dial.saveApp(app.pkg,true,keys.get(index));
+            if (!keys.get(index).equals(current)) dial.saveApp(app.pkg, true, keys.get(index));
         });
         dialog.show();
     }
@@ -1312,14 +1390,28 @@ public final class MainActivity extends Design implements Dial.Listener {
     }
 
     private void probe(AppInfo app, boolean activating) {
-        if (dial.locked() || scanning) { dial.hint("请等待当前操作完成"); return; }
-        scanning = true;
+        if (dial.locked() || !scanning.isEmpty()) { dial.hint("请等待当前操作完成"); return; }
+        scanning = app.pkg;
+        updateProgress();
+        if (rows != null) rows.notifyDataSetChanged();
         String preset = dial.currentPresetId();
         headline.setText("正在探测 " + app.name + " 的关联组件…");
         new Thread(() -> {
-            Map<String,AppDeps.Match> detected = AppDeps.resolve(this, app.pkg);
+            Map<String,AppDeps.Match> detected;
+            try { detected = AppDeps.resolve(this, app.pkg); }
+            catch (RuntimeException error) {
+                handler.post(() -> {
+                    scanning = "";
+                    updateProgress();
+                    if (tab == 2 && rows != null) rows.filter();
+                    dial.hint("关联组件探测失败，请重试");
+                });
+                return;
+            }
             handler.post(() -> {
-                scanning = false;
+                scanning = "";
+                updateProgress();
+                if (tab == 2 && rows != null) rows.notifyDataSetChanged();
                 if (isFinishing() || isDestroyed() || dial.listener != this || tab != 2 ||
                         !preset.equals(dial.currentPresetId())) return;
                 headline.setText(summary());
@@ -1331,47 +1423,24 @@ public final class MainActivity extends Design implements Dial.Listener {
 
     private void loadApps() {
         int task = ++loadId;
-        boolean includeServices = systemApps;
         loading = true;
+        updateProgress();
         new Thread(() -> {
-            PackageManager pm = getPackageManager();
-            Map<String, AppInfo> map = new HashMap<>();
-            Set<String> saved = dial.effectiveApps();
-            saved.addAll(dial.library());
-            Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-            for (ResolveInfo info : pm.queryIntentActivities(intent, 0)) {
-                String pkg = info.activityInfo.packageName;
-                if (!pkg.equals(getPackageName()) && !map.containsKey(pkg))
-                    map.put(pkg, new AppInfo(info.loadLabel(pm).toString(), pkg, info.loadIcon(pm)));
+            List<AppInfo> result;
+            try { result = readApplications(); }
+            catch (RuntimeException error) {
+                handler.post(() -> {
+                    if (task != loadId || isDestroyed()) return;
+                    loading = false;
+                    updateProgress();
+                    if (tab == 2) headline.setText("读取失败，请重新进入应用页");
+                });
+                return;
             }
-            if (includeServices) {
-                for (ApplicationInfo info : pm.getInstalledApplications(0)) {
-                    String pkg = info.packageName;
-                    if (!pkg.equals(getPackageName()) && !map.containsKey(pkg) && info.enabled
-                            && pm.checkPermission(Manifest.permission.INTERNET, pkg) == PackageManager.PERMISSION_GRANTED)
-                        map.put(pkg, new AppInfo(info.loadLabel(pm).toString(), pkg, pm.getDefaultActivityIcon()));
-                }
-            }
-            for (String pkg : saved) if (!map.containsKey(pkg)) {
-                try {
-                    ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
-                    map.put(pkg, new AppInfo(info.loadLabel(pm).toString(), pkg, info.loadIcon(pm)));
-                } catch (PackageManager.NameNotFoundException missing) {
-                    map.put(pkg, new AppInfo("已卸载", pkg, pm.getDefaultActivityIcon()));
-                }
-            }
-            Set<String> primary = dial.apps();
-            Set<String> linked = dial.activeDeps();
-            List<AppInfo> result = new ArrayList<>(map.values());
-            Collator collator = Collator.getInstance(Locale.CHINA);
-            result.sort((a,b) -> {
-                int ra = primary.contains(a.pkg) ? 0 : linked.contains(a.pkg) ? 1 : 2;
-                int rb = primary.contains(b.pkg) ? 0 : linked.contains(b.pkg) ? 1 : 2;
-                return ra != rb ? Integer.compare(ra, rb) : collator.compare(a.name, b.name);
-            });
             handler.post(() -> {
                 if (task != loadId || isDestroyed()) return;
                 loading = false;
+                updateProgress();
                 applications = result;
                 if (tab == 2 && rows != null) {
                     rows.filter();
@@ -1379,6 +1448,31 @@ public final class MainActivity extends Design implements Dial.Listener {
                 }
             });
         }, "launcher-apps").start();
+    }
+
+    private List<AppInfo> readApplications() {
+        PackageManager pm = getPackageManager();
+        Map<String, AppInfo> map = new HashMap<>();
+        Set<String> saved = dial.effectiveApps();
+        saved.addAll(dial.library());
+        Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        for (ResolveInfo info : pm.queryIntentActivities(intent, 0)) {
+            String pkg = info.activityInfo.packageName;
+            if (!pkg.equals(getPackageName()) && !map.containsKey(pkg))
+                map.put(pkg, new AppInfo(info.loadLabel(pm).toString(), pkg, info.loadIcon(pm)));
+        }
+        for (String pkg : saved) if (!map.containsKey(pkg)) {
+            try {
+                ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
+                map.put(pkg, new AppInfo(info.loadLabel(pm).toString(), pkg, info.loadIcon(pm)));
+            } catch (PackageManager.NameNotFoundException missing) {
+                map.put(pkg, new AppInfo("已卸载", pkg, pm.getDefaultActivityIcon()));
+            }
+        }
+        List<AppInfo> result = new ArrayList<>(map.values());
+        Collator collator = Collator.getInstance(Locale.CHINA);
+        result.sort((a, b) -> collator.compare(a.name, b.name));
+        return result;
     }
 
     private final class Rows extends BaseAdapter {
@@ -1411,23 +1505,16 @@ public final class MainActivity extends Design implements Dial.Listener {
                 mainApps = dial.apps();
                 linked = dial.activeDeps();
                 for (AppInfo a : applications) {
-                    boolean primary = mainApps.contains(a.pkg), companion = linked.contains(a.pkg);
-                    if (appFilter == 4 && !library.contains(a.pkg) || appFilter == 1 && !primary || appFilter == 2 && !companion ||
-                            appFilter == 3 && (primary || companion)) continue;
-                    if (matches(a, key)) visible.add(a);
+                    if ((allApps || library.contains(a.pkg)) && matches(a, key)) visible.add(a);
                 }
-                Collator collator = Collator.getInstance(Locale.CHINA);
-                visible.sort((a, b) -> {
-                    int ra = library.contains(a.pkg) ? 0 : linked.contains(a.pkg) ? 1 : 2;
-                    int rb = library.contains(b.pkg) ? 0 : linked.contains(b.pkg) ? 1 : 2;
-                    return ra != rb ? Integer.compare(ra, rb) : collator.compare(a.name, b.name);
-                });
+                if (allApps) visible.sort(Comparator.comparingInt(a ->
+                        library.contains(a.pkg) ? 0 : linked.contains(a.pkg) ? 1 : 2));
             }
             if (visible.isEmpty()) headline.setText(loading && tab == 2 ? "正在读取应用…" :
-                    tab == 2 && appFilter == 4 && library.isEmpty() ? "在「全部」中添加应用，默认关闭代理" :
+                    tab == 2 && !allApps && library.isEmpty() ? "在「全部」中添加应用，默认关闭代理" :
                     tab == 1 && starredOnly ? "没有匹配的收藏，点星标收藏节点" : "没有匹配的结果，试试其他筛选条件");
             else headline.setText(tab == 1 ? "显示 " + visible.size() + " / " + dial.nodes().length()
-                    + " 个节点 · 点节点切换" : summary());
+                    + " 个节点 · 长按查看测速记录" : summary());
             notifyDataSetChanged();
         }
         boolean matches(AppInfo a, String key) {
@@ -1476,6 +1563,13 @@ public final class MainActivity extends Design implements Dial.Listener {
                 latency = action("", false, () -> dial.testNode(data.name));
                 card.addView(latency);
                 click(card, () -> dial.select(data.name));
+                card.setOnLongClickListener(v -> {
+                    String name = data.name;
+                    new AlertDialog.Builder(MainActivity.this).setTitle(name).setMessage(dial.latencyHistory(name))
+                        .setPositiveButton("重新测速", (d, w) -> dial.testNode(name))
+                        .setNegativeButton("关闭", null).show();
+                    return true;
+                });
             } else {
                 depsBtn = action("线路", false, () -> pickRoute(data));
                 depsBtn.setMinHeight(dp(34));
@@ -1513,6 +1607,7 @@ public final class MainActivity extends Design implements Dial.Listener {
                 star.setContentDescription((favorite ? "取消收藏 " : "收藏 ") + a.name);
                 info.setText((selected ? "当前  ·  " : "") + a.pkg);
                 showLatency(latency, a.name);
+                if (dial.working("node:" + a.name)) loading(latency, true);
             } else {
                 if (linked) {
                     card.setBackground(shape(0xff172c46,17,0xff365b84));
@@ -1523,7 +1618,7 @@ public final class MainActivity extends Design implements Dial.Listener {
                         saved ? routeLabel(a.pkg) : "直连";
                 if (a.name.equals("已卸载")) state = a.pkg;
                 info.setText(state);
-                info.setTextColor(linked ? blue : SUB);
+                info.setTextColor(saved && !rows.routes.containsKey(dial.route(a.pkg)) ? WARN : linked ? blue : SUB);
                 depsBtn.setVisibility(saved ? View.VISIBLE : View.GONE);
                 depsBtn.setText("线路");
                 icon.setImageDrawable(a.icon);
@@ -1531,6 +1626,8 @@ public final class MainActivity extends Design implements Dial.Listener {
                 check.setTextColor(selected ? BG : saved ? SUB : MINT);
                 check.setBackground(shape(selected ? MINT : INSET, 12, selected ? MINT : FAINT));
                 check.setSelected(selected);
+                loading(check, a.pkg.equals(scanning) || dial.working("app:" + a.pkg));
+                loading(depsBtn, dial.working("route:" + a.pkg) || a.pkg.equals(dial.diagnosing));
                 check.setContentDescription(a.name + (selected ? "，关闭代理" : saved ? "，开启代理" : "，添加到我的应用"));
             }
         }

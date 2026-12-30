@@ -128,6 +128,17 @@ public sealed class Session(ISessionPlatform platform) : IAsyncDisposable
 
     public Task RecoverAsync(CancellationToken cancellation) => RunAsync(() => RecoverCoreAsync(cancellation), cancellation);
 
+    public async Task<IReadOnlyList<ActiveConnection>> ConnectionsAsync(CancellationToken cancellation)
+    {
+        IReadOnlyList<ActiveConnection> snapshot = [];
+        await RunAsync(async () =>
+        {
+            if (State == SessionState.Connected && kernel is { Alive: true })
+                snapshot = await kernel.ConnectionsAsync(cancellation);
+        }, cancellation);
+        return snapshot;
+    }
+
     public Task TickAsync(Settings settings, CancellationToken cancellation) => RunAsync(async () =>
     {
         if (engine is null)

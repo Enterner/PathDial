@@ -142,9 +142,17 @@ public sealed class MihomoTests
             var count = Volatile.Read(ref requests);
             Assert.True(count >= 2);
             await using (var warm = await Mihomo.LoadAsync(settings, null, cancellation.Token, cache: cache))
+            {
                 Assert.Equal("Cached", Assert.Single(warm.Nodes).Name);
+                Assert.Equal(count, Volatile.Read(ref requests));
+                config = "proxies: []"u8.ToArray();
+                await Assert.ThrowsAsync<PathDialException>(() => warm.ReloadAsync(settings, cancellation.Token, refresh: true));
+                Assert.Equal("Cached", Assert.Single(warm.Nodes).Name);
+                await warm.SelectAsync("Cached", false, cancellation.Token);
+                Assert.True(warm.Alive);
+            }
+            count++;
             Assert.Equal(count, Volatile.Read(ref requests));
-            config = "proxies: []"u8.ToArray();
             await Assert.ThrowsAsync<PathDialException>(() =>
                 Mihomo.LoadAsync(settings, null, cancellation.Token, cache: cache, refresh: true));
             Assert.Equal(count + 1, Volatile.Read(ref requests));
@@ -253,6 +261,9 @@ public sealed class MihomoTests
             using var fixedConnection = await Connect(port, b);
             await kernel.SelectAsync("Beta", true, token);
             using var policyConnection = await Connect(kernel.PortFor(grouped), a);
+            var snapshot = await kernel.ConnectionsAsync(token);
+            Assert.Contains(snapshot, c => c.Application == "fixed" && c.Node == "Beta" && c.Destination.EndsWith(":12345", StringComparison.Ordinal));
+            Assert.Contains(snapshot, c => c.Application == "group" && c.Node == "Alpha");
             await peers[0].GetStream().WriteAsync("alive"u8.ToArray(), token);
             var check = new byte[5];
             await fixedConnection.GetStream().ReadExactlyAsync(check, token);

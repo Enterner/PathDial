@@ -494,6 +494,45 @@ internal static class Editors
         return dialog.ShowDialog() == true ? (name.Text.Trim(), copy.IsChecked == true, sw.IsChecked == true) : null;
     }
 
+    internal static void ShowConnections(Window owner, ViewModel model)
+    {
+        var (dialog, panel) = Make(owner, "活跃连接", Math.Min(720, owner.ActualWidth));
+        var filter = Field(panel, "搜索应用、目标地址或节点", "");
+        var summary = new TextBlock { Margin = new(0, 12, 0, 8), TextWrapping = TextWrapping.Wrap };
+        var list = new ListBox { Height = Math.Min(330, owner.ActualHeight * 0.48) };
+        var refresh = new Button { Content = "刷新", HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 10, 0, 0) };
+        panel.Children.Add(summary);
+        panel.Children.Add(list);
+        panel.Children.Add(refresh);
+        IReadOnlyList<ActiveConnection> snapshot = [];
+        void Render()
+        {
+            var term = filter.Text.Trim();
+            var matches = snapshot.Where(c => c.Application.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                c.Destination.Contains(term, StringComparison.OrdinalIgnoreCase) || c.Node.Contains(term, StringComparison.OrdinalIgnoreCase)).ToArray();
+            summary.Text = $"{matches.Length} 条活跃连接 · 仅统计当前连接的流量，共享入口无法区分应用";
+            var lines = new List<string>();
+            foreach (var group in matches.GroupBy(c => c.Application))
+            {
+                lines.Add($"{group.Key}  ·  {group.Count()} 条    ↑ {ViewModel.FormatBytes(group.Sum(c => c.Upload))}    ↓ {ViewModel.FormatBytes(group.Sum(c => c.Download))}");
+                foreach (var c in group)
+                    lines.Add($"    {c.Network}   {c.Destination}  →  {c.Node}    ↑ {ViewModel.FormatBytes(c.Upload)}    ↓ {ViewModel.FormatBytes(c.Download)}");
+            }
+            list.ItemsSource = lines;
+        }
+        async Task Reload()
+        {
+            refresh.IsEnabled = false;
+            try { snapshot = await model.ConnectionsAsync(); Render(); }
+            catch (Exception) { snapshot = []; Render(); summary.Text = "读取连接失败，请检查代理状态后重试。"; }
+            finally { refresh.IsEnabled = true; }
+        }
+        filter.TextChanged += (_, _) => Render();
+        refresh.Click += async (_, _) => await Reload();
+        dialog.Loaded += async (_, _) => await Reload();
+        dialog.ShowDialog();
+    }
+
     private static (Window, StackPanel) Make(Window owner, string title, double width)
     {
         var panel = new StackPanel { Margin = new(22, 15, 22, 18) };

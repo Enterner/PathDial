@@ -11,6 +11,25 @@ public sealed class WindowsTests : IDisposable
     private readonly string root = Directory.CreateTempSubdirectory("pathdial-tests-").FullName;
 
     [Fact]
+    public void FavoritesFollowSubscriptionAcrossSwitchAndRemoval()
+    {
+        var store = new SettingsStore(root);
+        var a = new SubscriptionProfile(new("a.yaml", false));
+        var b = new SubscriptionProfile(new("b.yaml", false), Id: "second");
+        var settings = new Settings().WithProfiles([a, b]) with
+        {
+            RefreshHours = 12,
+            FavoriteNodes = [new(a.EffectiveId, "same"), new(b.EffectiveId, "same")]
+        };
+        store.Save(settings.WithProfiles([b, a]));
+        var loaded = store.Load(false).Settings;
+        Assert.Equal(12, loaded.RefreshHours);
+        Assert.Equal(settings.FavoriteNodes, loaded.FavoriteNodes);
+        Assert.Equal(new StrategyMember("second", "same"), Assert.Single(loaded.WithProfiles([b]).FavoriteNodes));
+        Assert.Empty(loaded.WithProfiles([]).FavoriteNodes);
+    }
+
+    [Fact]
     public void SwitchingProfilesKeepsNamesAndLastNodesAndProtectsEveryRemoteAddress()
     {
         var store = new SettingsStore(root);

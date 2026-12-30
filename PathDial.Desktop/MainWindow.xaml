@@ -26,6 +26,7 @@
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="72"/>
           <ColumnDefinition Width="76"/>
+          <ColumnDefinition Width="40"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <StackPanel Orientation="Vertical" VerticalAlignment="Center">
@@ -35,7 +36,7 @@
         <TextBlock Grid.Column="1" Text="已选中" VerticalAlignment="Center" HorizontalAlignment="Right"
             Margin="4,0,6,0" Foreground="{StaticResource Mint}" Visibility="{Binding Selected, Converter={StaticResource VisibleWhenTrue}}"/>
         <TextBlock Grid.Column="2" Text="{Binding Delay}" VerticalAlignment="Center" HorizontalAlignment="Right"
-            Margin="0,0,10,0" AutomationProperties.Name="{Binding Delay}">
+            Margin="0,0,10,0" ToolTip="{Binding History}" AutomationProperties.Name="{Binding Delay}">
           <TextBlock.Style>
             <Style TargetType="TextBlock">
               <Setter Property="Foreground" Value="{StaticResource Sky}"/>
@@ -47,7 +48,11 @@
             </Style>
           </TextBlock.Style>
         </TextBlock>
-        <ui:Button Grid.Column="3" Tag="{Binding}" Click="OnTestNode" MinHeight="28" Padding="9,3" FontSize="12"
+        <ui:Button Grid.Column="3" Tag="{Binding}" Click="OnFavorite" Content="{Binding Star}"
+            ToolTip="切换收藏" AutomationProperties.Name="{Binding Name, StringFormat='切换收藏 {0}'}"
+            VerticalAlignment="Center" Padding="5,1" FontSize="18" Foreground="{StaticResource Mint}"
+            IsEnabled="{Binding DataContext.CanManageSubscriptions, RelativeSource={RelativeSource AncestorType=Window}}"/>
+        <ui:Button Grid.Column="4" Tag="{Binding}" Click="OnTestNode" MinHeight="28" Padding="9,3" FontSize="12"
             VerticalAlignment="Center" IsEnabled="{Binding DataContext.CanManageSubscriptions, RelativeSource={RelativeSource AncestorType=Window}}"
             ToolTip="测试此节点延迟" AutomationProperties.Name="{Binding Name, StringFormat='测速 {0}'}">
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -325,7 +330,8 @@
                 <StackPanel>
                   <StackPanel Orientation="Horizontal">
                     <ui:SymbolIcon Symbol="Link24" Foreground="{StaticResource Sky}" FontSize="18" Margin="0,0,8,0"/>
-                    <TextBlock Text="活跃连接" Style="{StaticResource Caption}"/>
+                    <ui:Button Content="活跃连接 ›" Click="OnConnections" FontSize="13" Padding="5,1" MinHeight="22"
+                        IsEnabled="{Binding IsActive}" ToolTip="查看当前连接和分应用流量"/>
                   </StackPanel>
                   <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,9,0,0">
                     <TextBlock Text="{Binding ConnectionCount}" FontSize="22" FontWeight="SemiBold"/>
@@ -446,13 +452,14 @@
               </ItemsControl>
             </StackPanel>
           </Border>
-          <DockPanel Grid.Row="2" Margin="0,12,0,10">
+          <StackPanel Grid.Row="2" Margin="0,12,0,8">
+          <DockPanel>
             <ui:Button DockPanel.Dock="Right" Appearance="Primary" Command="{Binding TestAllCommand}" Margin="8,0,0,0"
-                AutomationProperties.Name="全部测速">
+                AutomationProperties.Name="{Binding BatchLabel}">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
                     Visibility="{Binding IsTestingAll, Converter={StaticResource VisibleWhenTrue}}"/>
-                <TextBlock Text="全部测速" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding BatchLabel}" VerticalAlignment="Center"/>
               </StackPanel>
             </ui:Button>
             <ui:Button DockPanel.Dock="Right" Command="{Binding TestOneCommand}" Margin="8,0,0,0"
@@ -480,6 +487,14 @@
               </TextBlock>
             </Grid>
           </DockPanel>
+          <DockPanel Margin="2,6,0,0">
+            <ui:Button DockPanel.Dock="Right" Content="定位当前" Click="OnLocateNode" Padding="10,3" MinHeight="28"/>
+            <CheckBox Content="只看收藏" IsChecked="{Binding FavoritesOnly}" VerticalAlignment="Center"/>
+            <CheckBox Content="隐藏超时" IsChecked="{Binding HideFailed}" Margin="16,0" VerticalAlignment="Center"/>
+            <CheckBox Content="延迟升序" IsChecked="{Binding SortDelay}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+            <TextBlock Text="{Binding NodeCount}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+          </DockPanel>
+          </StackPanel>
           <Border Grid.Row="3" Style="{StaticResource Surface}" Padding="5">
             <Grid>
               <ListBox x:Name="NodeList" Style="{StaticResource NodeList}" ItemTemplate="{StaticResource NodeListRow}"
@@ -512,7 +527,8 @@
             <TextBlock Text="代理应用" Style="{StaticResource PageTitle}"/>
             <TextBlock Text="{Binding AppHint}" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
           </StackPanel>
-          <WrapPanel Grid.Row="1" Margin="0,14,0,12" IsEnabled="{Binding CanEditApps}">
+          <StackPanel Grid.Row="1" Margin="0,14,0,12">
+          <WrapPanel IsEnabled="{Binding CanEditApps}">
             <ui:Button Appearance="Primary" Click="OnRunningApp" Margin="0,0,8,0"
                 AutomationProperties.Name="添加运行中的应用">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -525,10 +541,17 @@
             </ui:Button>
             <ui:Button Content="选择 EXE" Icon="{ui:SymbolIcon FolderOpen24}" Click="OnBrowseApp"/>
           </WrapPanel>
+          <DockPanel Margin="0,8,0,0">
+            <CheckBox DockPanel.Dock="Right" Content="只看独立线路" IsChecked="{Binding IndependentOnly}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            <TextBlock Text="搜索应用" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <TextBox x:Name="AppSearchBox" Text="{Binding AppSearch, UpdateSourceTrigger=PropertyChanged}"
+                AutomationProperties.Name="搜索应用、路径或线路" ToolTip="搜索应用、路径或线路"/>
+          </DockPanel>
+          </StackPanel>
           <Border Grid.Row="2" Style="{StaticResource Surface}" Padding="8">
             <Grid>
               <ScrollViewer Style="{StaticResource PageScroll}">
-                <ItemsControl x:Name="AppsList" Margin="0,0,10,0" ItemsSource="{Binding Apps}">
+                <ItemsControl x:Name="AppsList" Margin="0,0,10,0" ItemsSource="{Binding FilteredApps}">
                   <ItemsControl.ItemTemplate><DataTemplate>
                     <Border BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,0,1" Padding="10,13">
                       <Grid>
@@ -551,7 +574,7 @@
               </ScrollViewer>
               <StackPanel Style="{StaticResource EmptyList}" DataContext="{Binding ElementName=AppsList}">
                 <ui:SymbolIcon Symbol="Apps24" FontSize="36" Foreground="{StaticResource Muted}" Margin="0,0,0,14"/>
-                <TextBlock Text="还没有添加代理应用" Style="{StaticResource Caption}"/>
+                <TextBlock Text="暂无应用，请添加应用或调整筛选条件" Style="{StaticResource Caption}"/>
               </StackPanel>
             </Grid>
           </Border>
@@ -637,6 +660,12 @@
                 </DockPanel>
                 <TextBlock Text="尚未添加订阅，支持远程 URL、本地 YAML、节点列表与 Base64。" Style="{StaticResource Caption}"
                     Margin="0,8,0,0" Visibility="{Binding HasNoSubscriptions, Converter={StaticResource VisibleWhenTrue}}"/>
+                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                  <TextBlock Text="当前远程订阅自动刷新" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                  <ComboBox ItemsSource="{Binding RefreshOptions}" DisplayMemberPath="Name" SelectedValuePath="Key"
+                      SelectedValue="{Binding RefreshInterval}" Width="150" PreviewMouseWheel="OnComboWheel"
+                      AutomationProperties.Name="自动刷新间隔"/>
+                </StackPanel>
                 <ItemsControl ItemsSource="{Binding Subscriptions}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
