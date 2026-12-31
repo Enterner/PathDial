@@ -1,13 +1,13 @@
-param([Parameter(Mandatory)][string]$Output)
+param([Parameter(Mandatory)][string]$Output, [Parameter(Mandatory)][string]$Materials)
 
 $ErrorActionPreference = 'Stop'
 $manifestPath = Join-Path $PSScriptRoot 'release-dependencies.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $cache = Join-Path ([IO.Path]::GetTempPath()) 'pathdial-dependencies'
-$thirdParty = Join-Path $Output 'third-party'
+$thirdParty = Join-Path $Materials 'third-party'
 $sources = Join-Path $thirdParty 'sources'
 $prerequisites = Join-Path $Output 'prerequisites'
-$licenses = Join-Path $Output 'licenses'
+$licenses = Join-Path $Materials 'licenses'
 New-Item -ItemType Directory -Force -Path $cache, $sources, $prerequisites, $licenses | Out-Null
 
 function Get-ReleaseAsset($Asset) {
@@ -32,13 +32,18 @@ function Get-ReleaseAsset($Asset) {
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$kernelArchive = [IO.Compression.ZipFile]::OpenRead((Get-ReleaseAsset $manifest.mihomo))
-try {
-    $kernel = @($kernelArchive.Entries | Where-Object { $_.Name -match '^mihomo.*\.exe$' })
-    if ($kernel.Count -ne 1) { throw 'The Mihomo archive must contain one executable.' }
-    [IO.Compression.ZipFileExtensions]::ExtractToFile($kernel[0], (Join-Path $Output 'mihomo.exe'), $true)
+$cachedKernel = Join-Path $cache 'mihomo.exe'
+if (!(Test-Path -LiteralPath $cachedKernel) -or (Get-FileHash -LiteralPath $cachedKernel).Hash -ne $manifest.mihomo.exeSha256) {
+    $kernelArchive = [IO.Compression.ZipFile]::OpenRead((Get-ReleaseAsset $manifest.mihomo))
+    try {
+        $kernel = @($kernelArchive.Entries | Where-Object { $_.Name -match '^mihomo.*\.exe$' })
+        if ($kernel.Count -ne 1) { throw 'The Mihomo archive must contain one executable.' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($kernel[0], $cachedKernel, $true)
+    }
+    finally { $kernelArchive.Dispose() }
 }
-finally { $kernelArchive.Dispose() }
+if ((Get-FileHash -LiteralPath $cachedKernel).Hash -ne $manifest.mihomo.exeSha256) { throw 'Mihomo hash mismatch.' }
+Copy-Item -LiteralPath $cachedKernel -Destination $Output
 
 $setup = Get-ReleaseAsset $manifest.proxifyre
 Copy-Item -LiteralPath $setup -Destination $prerequisites

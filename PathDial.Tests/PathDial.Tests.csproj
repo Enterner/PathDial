@@ -5,6 +5,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+    <Compile Include="../scripts/Delta/DeltaBuilder.cs" Link="DeltaBuilder.cs" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

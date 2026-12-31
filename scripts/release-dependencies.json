@@ -1,5 +1,6 @@
 {
   "mihomo": {
+    "exeSha256": "513EC525D782E29E00DD92B25F25623B3811A9B2FC5C51D95E1190BCC7FA0D3C",
     "file": "mihomo-windows-amd64-v1-v1.19.34.zip",
     "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-windows-amd64-v1-v1.19.34.zip",
     "sha256": "703E325BFEEE582F874B06D054EAAE55AB7C194645D1835411685AAFA85DA5EA"

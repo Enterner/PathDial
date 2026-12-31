@@ -66,7 +66,7 @@
     </DataTemplate>
     <DataTemplate x:Key="NodeRow">
       <Grid Margin="12,0,18,0" Height="48">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="96"/><ColumnDefinition Width="84"/></Grid.ColumnDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="60"/><ColumnDefinition Width="76"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
         <StackPanel Orientation="Vertical" VerticalAlignment="Center">
           <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
           <TextBlock FontSize="12" Margin="0,2,0,0" Foreground="{StaticResource Muted}" Text="{Binding Protocol}" ToolTip="{Binding Protocol}" TextTrimming="CharacterEllipsis"/>
@@ -86,6 +86,17 @@
             </Style>
           </TextBlock.Style>
         </TextBlock>
+        <ui:Button Grid.Column="3" HorizontalAlignment="Right"
+            Visibility="{Binding IsGroup, Converter={StaticResource CollapsedWhenTrue}}" Tag="{Binding}" Click="OnTestNode" MinHeight="28" Padding="9,3" FontSize="12"
+            VerticalAlignment="Center" IsEnabled="{Binding DataContext.CanProbe, RelativeSource={RelativeSource AncestorType=ListBox}}"
+            ToolTip="测试此节点延迟" AutomationProperties.Name="{Binding Name, StringFormat='测速 {0}'}">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Control Style="{StaticResource Spinner}" Width="12" Height="12" Margin="0,0,5,0"
+                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                Visibility="{Binding Testing, Converter={StaticResource VisibleWhenTrue}}"/>
+            <TextBlock Text="测速" VerticalAlignment="Center"/>
+          </StackPanel>
+        </ui:Button>
       </Grid>
     </DataTemplate>
     <Style x:Key="NodeList" TargetType="ListBox">
@@ -742,13 +753,28 @@
                     </StackPanel>
                   </ui:Button>
                   <ComboBox Style="{StaticResource FieldCombo}" ItemsSource="{Binding Adapters}" DisplayMemberPath="Name"
-                      SelectedValuePath="Key" SelectedValue="{Binding Egress}" IsEnabled="{Binding CanConfigure}"
+                      SelectedItem="{Binding SelectedAdapter, Mode=TwoWay}" ToolTip="{Binding SelectedAdapter.Name}" IsEnabled="{Binding CanConfigure}"
                       PreviewMouseWheel="OnComboWheel" AutomationProperties.Name="固定出口网卡"/>
                 </DockPanel>
                 <CheckBox Content="出口恢复后自动恢复代理" IsChecked="{Binding AutoRecover}" Margin="0,4,0,0"/>
                 <CheckBox Content="通过托盘提示出口断线" IsChecked="{Binding NotifyDrop}" Margin="0,4,0,0"/>
                 <CheckBox Content="关闭窗口时保留在托盘" IsChecked="{Binding MinimizeToTray}" Margin="0,4,0,0"/>
-                <CheckBox Content="开机自动启动" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding CanToggleAutoStart}" Margin="0,4,0,0"/>
+                <CheckBox Content="开机自动启动（登录后恢复上次代理状态）" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding CanToggleAutoStart}" Margin="0,4,0,0"/>
+                <StackPanel Visibility="{Binding AutoStartElsewhere, Converter={StaticResource VisibleWhenTrue}}">
+                  <TextBlock Text="自启任务指向另一个 PathDial 程序。" Style="{StaticResource Caption}" Margin="0,4,0,6"/>
+                  <ui:Button Content="改用当前版本自启" HorizontalAlignment="Left" IsEnabled="{Binding CanToggleAutoStart}"
+                      Click="OnUseCurrentVersion"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Surface}" Margin="0,12,0,0">
+              <StackPanel>
+                <TextBlock Text="程序更新" Style="{StaticResource SectionTitle}"/>
+                <TextBlock x:Name="UpdateStatus" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8"/>
+                <WrapPanel x:Name="UpdateButtons" IsEnabled="{Binding CanManageSubscriptions}">
+                  <ui:Button Content="检查更新" Click="OnCheckUpdate" Margin="0,0,8,4"/>
+                  <ui:Button x:Name="UpdateNow" Content="一键更新" Appearance="Primary" Click="OnUpdate" Margin="0,0,8,4"/>
+                </WrapPanel>
               </StackPanel>
             </Border>
             <Border Style="{StaticResource Surface}" Margin="0,12,0,0">

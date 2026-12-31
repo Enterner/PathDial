@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security;
 using System.Security.Principal;
 using System.Text;
+using System.Xml.Linq;
 using PathDial.Core;
 
 namespace PathDial.Windows;
@@ -11,17 +12,26 @@ public static class AutoStart
     public const string TaskName = "PathDial";
     public const string LaunchArgument = "--autostart";
 
-    public static bool IsEnabled(string taskName = TaskName)
+    public static string? Target(string taskName = TaskName)
     {
         try
         {
-            var result = RunSchTasks(["/Query", "/TN", taskName]);
-            return result.ExitCode == 0;
+            var result = RunSchTasks(["/Query", "/TN", taskName, "/XML"]);
+            return result.ExitCode == 0 ? TargetFromXml(result.Output) : default;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or PathDialException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or PathDialException or System.Xml.XmlException)
         {
-            return false;
+            return default;
         }
+    }
+
+    internal static string? TargetFromXml(string xml)
+    {
+        XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+        var task = XDocument.Parse(xml).Root;
+        if ((bool?)task?.Element(ns + "Settings")?.Element(ns + "Enabled") == false) return default;
+        var command = task?.Element(ns + "Actions")?.Element(ns + "Exec")?.Element(ns + "Command")?.Value;
+        return command?.Trim('"');
     }
 
     public static void SetEnabled(bool enabled, string? executablePath = null, string taskName = TaskName)
@@ -106,14 +116,14 @@ public static class AutoStart
             """;
     }
 
-    private static string FormatFailure(string prefix, (int ExitCode, string Error) result)
+    private static string FormatFailure(string prefix, (int ExitCode, string Error, string Output) result)
     {
         if (!WindowsPlatform.Administrator)
             return $"{prefix}：需要管理员权限。";
         return result.Error.Length > 0 ? $"{prefix}：{result.Error}" : $"{prefix}（错误码 {result.ExitCode}）。";
     }
 
-    private static (int ExitCode, string Error) RunSchTasks(IReadOnlyList<string> arguments)
+    private static (int ExitCode, string Error, string Output) RunSchTasks(IReadOnlyList<string> arguments)
     {
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"))
         {
@@ -132,7 +142,6 @@ public static class AutoStart
             throw new PathDialException("Windows 任务计划程序命令超时。");
         }
         var errText = error.GetAwaiter().GetResult().Trim();
-        _ = output.GetAwaiter().GetResult();
-        return (process.ExitCode, errText);
+        return (process.ExitCode, errText, output.GetAwaiter().GetResult());
     }
 }

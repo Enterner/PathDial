@@ -1,3 +1,6 @@
 * text=auto
 *.apk binary
 *.zip binary
+*.exe binary
+*.pdelta binary
+packages/**/update.json text eol=lf
