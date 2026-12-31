@@ -20,10 +20,11 @@ import static android.view.ViewGroup.LayoutParams.*;
 
 public final class MainActivity extends Design implements Dial.Listener {
     private static final String[] TABS = {"连接", "节点", "应用", "订阅"};
-    private static final int VPN = 1, DOCUMENT = 2, NOTIFY = 3;
+    private static final int VPN = 1, DOCUMENT = 2, NOTIFY = 3, INSTALL_PERM = 4;
     private Dial dial;
     private LinearLayout root, content;
-    private TextView clock, up, down, testButton, presetButton, nodeDelay, nodeTitle, headline;
+    private TextView clock, up, down, testButton, presetButton, nodeDelay, nodeTitle, headline, updateSummaryView, updateButton;
+    private boolean pendingInstall;
     private LinearLayout strategyHeader;
     private ListView list;
     private Rows rows;
@@ -37,7 +38,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     private boolean sortDelay, hideFailed, starredOnly, nodeVisited;
     private String scanning = "";
     private ProgressBar activityProgress;
-    private ScrollView subscriptionsScroll;
+    private ScrollView subscriptionsScroll, dashboardScroll;
     private TextView connectionsButton;
     private LinearLayout filters;
     private TextView totals;
@@ -90,6 +91,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     @Override protected void onStart() {
         super.onStart();
         dial.listener = this;
+        dial.checkUpdateIfDue();
         render();
         handler.post(tick);
     }
@@ -177,18 +179,21 @@ public final class MainActivity extends Design implements Dial.Listener {
         if (tab == 0) {
             if (nodeTitle != null && !dial.node().isEmpty()) nodeTitle.setText(dial.activeDisplayLabel());
             if (nodeDelay != null) showActiveLatency(nodeDelay);
+            if (updateSummaryView != null) updateSummaryView.setText(dial.updateSummary());
         }
         updateProgress();
     }
 
     private void updateProgress() {
         if (activityProgress == null) return;
-        boolean active = !dial.busy.isEmpty() || (tab == 2 && (loading || !scanning.isEmpty() ||
-                !dial.diagnosing.isEmpty())) || (tab == 1 && dial.remaining > 0);
+        boolean active = !dial.busy.isEmpty() || dial.checkingUpdate || dial.downloadingUpdate
+                || (tab == 2 && (loading || !scanning.isEmpty() || !dial.diagnosing.isEmpty()))
+                || (tab == 1 && dial.remaining > 0);
         activityProgress.setVisibility(active ? View.VISIBLE : View.GONE);
         activityProgress.setContentDescription(dial.busy.isEmpty() ? "处理中" : dial.busy);
         if (connectionsButton != null) loading(connectionsButton, dial.readingConnections);
         if (presetButton != null) loading(presetButton, dial.working("preset"));
+        if (updateButton != null) loading(updateButton, dial.checkingUpdate || dial.downloadingUpdate);
     }
 
     private String presetLabel() {
@@ -198,11 +203,13 @@ public final class MainActivity extends Design implements Dial.Listener {
     }
 
     private void render() {
+        int dashboardY = dashboardScroll == null ? 0 : dashboardScroll.getScrollY();
         int subscriptionY = subscriptionsScroll == null ? 0 : subscriptionsScroll.getScrollY();
+        dashboardScroll = null;
         subscriptionsScroll = null;
         root.removeAllViews();
         connectionsButton = null;
-        clock = nodeDelay = nodeTitle = testButton = presetButton = null;
+        clock = nodeDelay = nodeTitle = testButton = presetButton = updateSummaryView = updateButton = null;
         strategyHeader = null;
         rows = null;
         list = null;
@@ -242,8 +249,11 @@ public final class MainActivity extends Design implements Dial.Listener {
             root.addView(scroll, space);
             if (!dial.error.isEmpty())
                 add(content, label(dial.error, 14, WARN, false), 4);
-            if (tab == 0) dashboard();
-            else {
+            if (tab == 0) {
+                dashboardScroll = scroll;
+                dashboard();
+                if (dashboardY > 0) scroll.post(() -> scroll.scrollTo(0, dashboardY));
+            } else {
                 subscriptionsScroll = scroll;
                 subscriptions();
                 if (subscriptionY > 0) scroll.post(() -> scroll.scrollTo(0, subscriptionY));
@@ -350,6 +360,36 @@ public final class MainActivity extends Design implements Dial.Listener {
         if (!shortUsage.isEmpty()) subText += " · " + shortUsage;
         LinearLayout sub = dashboardRow(3, "当前订阅", subText, () -> go(3));
         sub.addView(glyph(5, SUB), dp(22), dp(22));
+
+        AppUpdate.Release release = dial.availableUpdate;
+        boolean hasUpdate = release != null;
+        boolean updateBusy = dial.checkingUpdate || dial.downloadingUpdate;
+        LinearLayout updateRow = dashboardRow(6, "程序更新", dial.updateSummary(), this::onUpdateAction);
+        updateSummaryView = (TextView) ((LinearLayout) updateRow.getChildAt(2)).getChildAt(1);
+        updateButton = loading(action(hasUpdate ? "更新到 " + release.version : "检查更新", hasUpdate, this::onUpdateAction), updateBusy);
+        updateRow.addView(updateButton);
+    }
+
+    private void onUpdateAction() {
+        if (dial.checkingUpdate || dial.downloadingUpdate) return;
+        if (dial.availableUpdate == null) {
+            dial.checkUpdate(true);
+            return;
+        }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("允许安装应用更新")
+                    .setMessage("需要授予 PathDial「安装未知应用」权限，以便下载校验完成后直接覆盖更新。")
+                    .setPositiveButton("去设置", (d, w) -> {
+                        pendingInstall = true;
+                        startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + getPackageName())), INSTALL_PERM);
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        dial.applyUpdate();
     }
 
     private LinearLayout dashboardRow(int index, String title, String text, Runnable action) {
@@ -435,6 +475,15 @@ public final class MainActivity extends Design implements Dial.Listener {
             if (result == RESULT_OK) startVpn(); else dial.hint("未授权 VPN，连接已取消");
         } else if (code == DOCUMENT && result == RESULT_OK && data != null && data.getData() != null)
             edit(null, data.getData());
+        else if (code == INSTALL_PERM) {
+            if (pendingInstall && getPackageManager().canRequestPackageInstalls()) {
+                pendingInstall = false;
+                dial.applyUpdate();
+            } else {
+                pendingInstall = false;
+                dial.hint("未授予安装权限，更新已取消");
+            }
+        }
     }
 
     private void subscriptions() {

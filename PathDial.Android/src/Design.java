@@ -169,6 +169,12 @@ abstract class Design extends Activity {
                     case 5:
                         c.drawLine(9,6,15,12,p);
                         c.drawLine(15,12,9,18,p);
+                        break;
+                    case 6:
+                        c.drawLine(12,4,12,15,p);
+                        c.drawLine(8,11,12,15,p);
+                        c.drawLine(16,11,12,15,p);
+                        c.drawLine(5,19,19,19,p);
                 }
             }
         };

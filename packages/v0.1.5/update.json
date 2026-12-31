@@ -1,0 +1,30 @@
+{
+    "version":  "0.1.5",
+    "installer":  {
+                      "name":  "PathDial-0.1.5-win-x64-setup.exe",
+                      "url":  "https://github.com/Enterner/PathDial/releases/download/v0.1.5/PathDial-0.1.5-win-x64-setup.exe",
+                      "sha256":  "e74a23c08578e07a5760d3dc07cc35df7cf7942dbde4caa3d43431b4b5a1f667",
+                      "size":  95572757
+                  },
+    "files":  {
+                  "Documentation.zip":  "edebe1247bb9b1612c55e99fc2b529a46f1368384f6f456b6a9c13563545e376",
+                  "mihomo.exe":  "513ec525d782e29e00dd92b25f25623b3811a9b2fc5c51d95e1190bcc7fa0d3c",
+                  "PathDial.exe":  "23035bb580112c399a62d401c22c0ff8a4ca7dfe08f188ec04ba9706f22c1326",
+                  "prerequisites/ProxiFyre-2.8.0-win-x64-setup.exe":  "0b0bea0cdca50ec8a697fcc82599926f2ba310cf932e636890cd7ec09edb5cf0",
+                  "prerequisites/ProxiFyre-2.8.0-win-x64-setup.exe.sha256":  "274b4da6581b8adf71058270c5c9aebc845c4d7944469ce1e3041c40852a9f0d"
+              },
+    "patches":  [
+                    {
+                        "name":  "PathDial-0.1.5-win-x64-from-9E4A9D27E27344C8.pdelta",
+                        "url":  "https://github.com/Enterner/PathDial/releases/download/v0.1.5/PathDial-0.1.5-win-x64-from-9E4A9D27E27344C8.pdelta",
+                        "sha256":  "bc47d99b669a0228f069574a96effb79caea579d2ce8648bd8c76d16bfe84f25",
+                        "size":  530684
+                    }
+                ],
+    "sources":  {
+                    "name":  "PathDial-0.1.5-third-party-sources.zip",
+                    "url":  "https://github.com/Enterner/PathDial/releases/download/v0.1.5/PathDial-0.1.5-third-party-sources.zip",
+                    "sha256":  "372337e9954446704fd7f24ac1e69e1d57ce1655dea1000bbfa7f8e3d0a3f6f9",
+                    "size":  3096244
+                }
+}

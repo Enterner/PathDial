@@ -168,8 +168,24 @@ public partial class MainWindow : FluentWindow
         else _ = ExitAsync();
     }
 
+    private Version? availableUpdate;
     private Version? notifiedVersion;
     private bool checkingUpdate;
+
+    private void RefreshUpdateButton()
+    {
+        if (availableUpdate != null)
+        {
+            UpdateAction.Content = $"更新到 {availableUpdate}";
+            UpdateAction.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
+        }
+        else
+        {
+            UpdateAction.Content = checkingUpdate ? "正在检查…" : "检查更新";
+            UpdateAction.Appearance = Wpf.Ui.Controls.ControlAppearance.Secondary;
+        }
+        UpdateAction.IsEnabled = !checkingUpdate;
+    }
 
     private async Task WatchUpdatesAsync(CancellationToken token)
     {
@@ -184,12 +200,17 @@ public partial class MainWindow : FluentWindow
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    private async void OnCheckUpdate(object sender, RoutedEventArgs args) => await CheckUpdateAsync(manual: true);
+    private async void OnUpdateAction(object sender, RoutedEventArgs args)
+    {
+        if (availableUpdate != null) await ApplyUpdateAsync();
+        else await CheckUpdateAsync(manual: true);
+    }
 
     private async Task CheckUpdateAsync(bool manual)
     {
         if (checkingUpdate || UpdateButtons.Visibility != Visibility.Visible || deliberateExit) return;
         checkingUpdate = true;
+        RefreshUpdateButton();
         if (manual) UpdateStatus.Text = "正在检查 GitHub Releases…";
         try
         {
@@ -198,28 +219,36 @@ public partial class MainWindow : FluentWindow
             var current = WindowsUpdate.VersionOf(Environment.ProcessPath);
             if (latest != null && latest > current)
             {
+                availableUpdate = latest;
                 UpdateStatus.Text = $"当前版本 {current} · 发现新版 {latest}，安装时会短暂断开代理并自动重启。";
-                UpdateNow.Content = $"更新到 {latest}";
                 if (!manual && notifiedVersion != latest)
                 {
                     notifiedVersion = latest;
                     tray.ShowBalloonTip(4000, $"PathDial {latest} 可用", "可在「网络与设置 → 程序更新」一键升级。", Forms.ToolTipIcon.Info);
                 }
             }
-            else if (manual)
-                UpdateStatus.Text = latest == null ? "GitHub 暂无 Windows 正式包。" : $"当前已是最新版本 {current}。";
+            else
+            {
+                availableUpdate = null;
+                if (manual)
+                    UpdateStatus.Text = latest == null ? "GitHub 暂无 Windows 正式包。" : $"当前已是最新版本 {current}。";
+            }
         }
         catch (Exception)
         {
             if (manual && !deliberateExit && UpdateButtons.Visibility == Visibility.Visible)
                 UpdateStatus.Text = "无法检查 GitHub Releases，请检查网络后重试。";
         }
-        finally { checkingUpdate = false; }
+        finally
+        {
+            checkingUpdate = false;
+            RefreshUpdateButton();
+        }
     }
 
     private readonly CancellationTokenSource updateLifetime = new();
 
-    private async void OnUpdate(object sender, RoutedEventArgs args)
+    private async Task ApplyUpdateAsync()
     {
         UpdateButtons.Visibility = Visibility.Collapsed;
         var token = updateLifetime.Token;
@@ -230,13 +259,22 @@ public partial class MainWindow : FluentWindow
             UpdateStatus.Text = "正在准备更新…";
             using var update = await Task.Run(() => WindowsUpdate.PrepareAsync(current, progress, token), token);
             if (deliberateExit) return;
-            if (update == null) { UpdateStatus.Text = $"当前已是最新版本 {WindowsUpdate.VersionOf(current)}。"; return; }
+            if (update == null)
+            {
+                availableUpdate = null;
+                UpdateStatus.Text = $"当前已是最新版本 {WindowsUpdate.VersionOf(current)}。";
+                return;
+            }
             if (!model.CanManageSubscriptions) { UpdateStatus.Text = "请等待当前操作完成后重试。"; return; }
             await ExitAsync(update);
         }
         catch (OperationCanceledException) { UpdateStatus.Text = "更新已取消或请求超时。"; }
         catch (Exception error) { UpdateStatus.Text = "更新未完成：" + error.Message; }
-        finally { UpdateButtons.Visibility = Visibility.Visible; }
+        finally
+        {
+            UpdateButtons.Visibility = Visibility.Visible;
+            RefreshUpdateButton();
+        }
     }
 
     private async Task ExitAsync(PreparedUpdate? update = null)
