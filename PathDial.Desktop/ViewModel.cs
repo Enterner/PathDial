@@ -157,7 +157,10 @@ public sealed class RuleRow(SubnetRule rule, Action<RuleRow, bool> toggle) : Bin
     }
 }
 
-public sealed record Choice(string Key, string Name);
+public sealed record Choice(string Key, string Name)
+{
+    public override string ToString() => Name;
+}
 
 public sealed class SubscriptionRow(SubscriptionProfile profile, bool current, DateTime? updated, SubscriptionUsage? usage = null,
     bool loading = false, bool removing = false)
@@ -398,8 +401,11 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public bool CanEditApps => !closing && !busy && (!IsActive || Mode != EngineMode.Launch);
     public bool HasNoSubscriptions => settings.Subscription is null;
     public bool LinkOnline => linkOnline;
-    public string PowerLabel => IsActive ? "断开代理" : "开启代理";
-    public string StateText => demoConnected ? "已连接" : session.State switch
+    private DateTime nextRestore;
+    private bool RestorePending => !demo && settings.ProxyActive && !IsActive && settings.Subscription is not null;
+    public bool CanProbe => !closing && !busy && !IsBlocked && LinkOnline;
+    public string PowerLabel => IsActive ? "断开代理" : RestorePending ? "取消恢复" : "开启代理";
+    public string StateText => RestorePending ? "等待恢复" : demoConnected ? "已连接" : session.State switch
     {
         SessionState.Connected => "已连接",
         SessionState.Blocked => "代理已阻断",
@@ -432,6 +438,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         get => loadingRunningApps;
         internal set { if (loadingRunningApps != value) { loadingRunningApps = value; Changed(); } }
     }
+    public bool AutoStartElsewhere { get; private set; }
     public bool CanToggleAutoStart => !closing && !busy && !demo;
     public bool AutoStartEnabled
     {
@@ -549,8 +556,16 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
 
     public string Mode { get => settings.Mode; set { if (CanConfigure && value is not null && EngineMode.Known(value) && value != Mode)
         _ = ReconfigureAsync(settings with { Mode = value }); } }
-    public string Egress { get => settings.Egress; set { if (CanConfigure && value is not null && value != Egress)
-        _ = ReconfigureAsync(settings with { Egress = value }); } }
+    public string Egress => settings.Egress;
+    public Choice? SelectedAdapter
+    {
+        get => adapters.FirstOrDefault(item => string.Equals(item.Key, Egress, StringComparison.OrdinalIgnoreCase));
+        set
+        {
+            if (CanConfigure && value is not null && value != SelectedAdapter)
+                _ = ReconfigureAsync(settings with { Egress = value.Key });
+        }
+    }
 
     public bool AutoRecover { get => settings.AutoRecoverEgress; set => SavePreference(settings with { AutoRecoverEgress = value }); }
     public bool NotifyDrop { get => settings.NotifyEgressDrop; set => SavePreference(settings with { NotifyEgressDrop = value }); }
@@ -566,7 +581,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     internal Task InitializeAsync() => RunAsync(async token =>
     {
         var discovery = DiscoverAdaptersAsync(token);
-        var load = !demo && settings.Subscription is not null ? LoadAsync(settings, token) : Task.CompletedTask;
+        var load = !demo && !RestorePending && settings.Subscription is not null ? LoadAsync(settings, token) : Task.CompletedTask;
         await Task.WhenAll(discovery, RefreshDiagnosticsAsync(token), load);
         if (!demo && settings.SubnetActive && settings.SubnetRules.Any(rule => rule.Enabled))
         {
@@ -581,21 +596,30 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
                 Status = SubnetStatus;
             }
         }
-        if (!demo && settings.ProxyActive && !IsActive && (session.Nodes.Count > 0 || settings.ActiveGroups.Count > 0))
-        {
-            try
-            {
-                Status = "正在恢复上次代理连接…";
-                await Task.Run(() => session.StartAsync(settings, token), token);
-                Persist(settings with { Node = session.Selected });
-                Status = "已恢复上次代理连接。";
-            }
-            catch (PathDialException error)
-            {
-                Status = "自动恢复代理失败：" + error.Message;
-            }
-        }
+        if (RestorePending) await RestoreProxyAsync(token);
     });
+
+    private async Task RestoreProxyAsync(CancellationToken token)
+    {
+        if (!LinkOnline)
+        {
+            Status = $"等待固定出口「{Egress}」上线后恢复代理。";
+            return;
+        }
+        try
+        {
+            Status = "正在恢复上次代理连接…";
+            // StartAsync also loads the subscription if the kernel is not ready yet.
+            await Task.Run(() => session.StartAsync(settings, token), token);
+            Persist(settings with { Node = session.Selected });
+            Status = "已恢复上次代理连接。";
+        }
+        catch (Exception error) when (!token.IsCancellationRequested && !IsActive)
+        {
+            nextRestore = DateTime.UtcNow.AddSeconds(30);
+            Status = $"自动恢复代理失败，30 秒后重试。{Message(error)}";
+        }
+    }
 
     private async Task DiscoverAdaptersAsync(CancellationToken token)
     {
@@ -607,6 +631,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     {
         await Task.Run(() => AutoStart.SetEnabled(enabled), token);
         autoStart = enabled;
+        AutoStartElsewhere = false;
         Status = enabled ? "已开启开机自启。" : "已关闭开机自启。";
     }, tag: "autostart");
 
@@ -729,6 +754,12 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     private async Task ToggleAsync(CancellationToken cancellation)
     {
         if (demo) { demoConnected = !demoConnected; return; }
+        if (RestorePending)
+        {
+            Persist(settings with { ProxyActive = false });
+            Status = "已取消自动恢复代理。";
+            return;
+        }
         if (IsActive)
         {
             Status = "正在断开代理…";
@@ -955,7 +986,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
 
     internal async Task TestNodeAsync(NodeRow row)
     {
-        if (closing || busy || row.IsGroup || row.Testing || IsBlocked || !LinkOnline) return;
+        if (!CanProbe || row.IsGroup || row.Testing) return;
         row.Testing = true;
         try { await scheduler.TestAsync(row.Node); }
         catch (OperationCanceledException) when (closing) { }
@@ -985,7 +1016,12 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     internal void Poll()
     {
         if (closing || busy || ticking) return;
-        if (!demo && !testing && !IsBlocked && LinkOnline && settings.RefreshHours > 0 &&
+        if (RestorePending && LinkOnline && !testing && DateTime.UtcNow >= nextRestore)
+        {
+            _ = RunAsync(RestoreProxyAsync, tag: "toggle");
+            return;
+        }
+        if (!RestorePending && !demo && !testing && !IsBlocked && LinkOnline && settings.RefreshHours > 0 &&
             settings.Subscription is { Remote: true } source && DateTime.UtcNow >= nextRefreshCheck)
         {
             nextRefreshCheck = DateTime.UtcNow.AddMinutes(1);
@@ -1006,7 +1042,9 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         try
         {
             var previous = IsBlocked;
+            var wasOnline = linkOnline;
             linkOnline = demo || await Task.Run(() => platform.IsOnline(Egress));
+            if (!wasOnline && linkOnline) nextRestore = default;
             if (!demo && IsActive)
                 await Task.Run(() => session.TickAsync(settings, lifetime.Token), lifetime.Token);
             if (!previous && IsBlocked)
@@ -1075,10 +1113,10 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     {
         var list = new List<Choice> { new("", "系统默认") };
         list.AddRange(values.Select(adapter => new Choice(adapter.Name, adapter.Name + (adapter.Online ? "" : " · 离线"))));
-        if (Egress.Length > 0 && list.All(item => item.Key != Egress)) list.Add(new(Egress, Egress + " · 离线"));
+        if (Egress.Length > 0 && list.All(item => !string.Equals(item.Key, Egress, StringComparison.OrdinalIgnoreCase))) list.Add(new(Egress, Egress + " · 离线"));
         adapters = list;
         Changed(nameof(Adapters));
-        Changed(nameof(Egress));
+        Changed(nameof(SelectedAdapter));
     }
 
     private async Task RefreshDiagnosticsAsync(CancellationToken cancellation)
@@ -1089,9 +1127,10 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             autoStart = false;
             return;
         }
-        var (text, enabled) = await Task.Run(() => (WindowsPlatform.Diagnostics(Mode), AutoStart.IsEnabled()), cancellation);
+        var (text, startup) = await Task.Run(() => (WindowsPlatform.Diagnostics(Mode), AutoStart.Target()), cancellation);
         Diagnostics = text;
-        autoStart = enabled;
+        autoStart = !string.IsNullOrEmpty(startup);
+        AutoStartElsewhere = autoStart && !string.Equals(startup, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
     }
 
     internal Task SaveAppAsync(AppRow? edit, AppProfile? profile) => RunAsync(async cancellation =>
@@ -1283,11 +1322,11 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         foreach (var property in new[] { nameof(CanConfigure), nameof(CanManageSubscriptions), nameof(CanEditApps), nameof(AppHint),
             nameof(HasNoSubscriptions), nameof(PowerLabel), nameof(IsBlocked), nameof(Presets), nameof(CurrentPresetId),
             nameof(ActivePresetName), nameof(ActiveGroupId),
-            nameof(IsActive), nameof(StateText), nameof(EngineMessage), nameof(Outlet), nameof(Mode), nameof(Egress),
+            nameof(IsActive), nameof(StateText), nameof(EngineMessage), nameof(Outlet), nameof(Mode), nameof(Egress), nameof(SelectedAdapter), nameof(CanProbe),
             nameof(HasNodes), nameof(NodeLabel), nameof(CurrentDelay), nameof(EmptyNodesMessage), nameof(SubscriptionStatus),
             nameof(MihomoPath), nameof(ProxiFyrePath), nameof(ProbeUrl),
             nameof(ConnectionCount), nameof(Upload), nameof(Download), nameof(AutoRecover), nameof(NotifyDrop),
-            nameof(MinimizeToTray), nameof(AutoStartEnabled), nameof(CanToggleAutoStart),
+            nameof(MinimizeToTray), nameof(AutoStartEnabled), nameof(AutoStartElsewhere), nameof(CanToggleAutoStart),
             nameof(IsToggling), nameof(IsRecovering), nameof(IsTestingOne), nameof(IsTestingAll),
             nameof(IsApplyingSubnet), nameof(IsClearingSubnet), nameof(IsRefreshingAdapters), nameof(IsCheckingDiagnostics),
             nameof(IsAddingSubscription), nameof(IsImportingSubscription), nameof(IsSavingGroup), nameof(IsImportingGroup) }) Changed(property);

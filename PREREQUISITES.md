@@ -30,10 +30,14 @@ VPN++ 与 PathDial 可以安装在同一台电脑。启用 PathDial 接管之前
 | Microsoft Visual C++ Redistributable 与 .NET Framework | 由 Windows 或微软官方安装源提供。ProxiFyre 安装程序可联网获取 VC++ | VC++ 再分发受 Visual Studio 许可和 Distributable Code 条款约束。[Microsoft 再分发说明](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files) |
 | 订阅文件、令牌、用户设置 | 使用者提供 | 远程地址由当前 Windows 用户的 DPAPI 加密。迁移到其他电脑时应重新录入 |
 
-上游二进制、对应的源码归档和下载哈希记录在 `third-party/release-dependencies.json`。源码归档包含上游项目的构建说明和锁定的依赖版本。对外发布时应同时保留源码、许可、依赖来源和再分发所需的第三方声明。细节见 [第三方声明](THIRD-PARTY-NOTICES.md)。
+新版 Windows 包中的许可证位于 `Documentation.zip`。第三方源码单独打包。上游二进制、对应的源码归档和下载哈希记录在独立源码包内的 `third-party/release-dependencies.json`。源码归档包含上游项目的构建说明和锁定的依赖版本。对外发布时应同时保留源码、许可、依赖来源和再分发所需的第三方声明。细节见 [第三方声明](THIRD-PARTY-NOTICES.md)。
 
 ## 从源码开发和发布
 
 - 用 Windows x64、.NET 10 SDK、PowerShell 和系统自带的 `tar.exe`。当前构建验证使用 SDK 10.0.404。Visual Studio 可选。
 - 首次构建通过 NuGet 还原依赖。运行 `dotnet test PathDial.slnx` 测试核心功能。设置 `PATHDIAL_TEST_MIHOMO` 为本机内核路径后，还可执行 Mihomo 本地集成测试。
-- 运行 `.\scripts\publish.ps1` 生成标准包。首次打包从上游下载锁定版本的文件并验证 SHA-256，下载缓存可复用。
+- Windows 安装向导使用 Inno Setup 6.5 或更高的 6.x 版本。安装到默认位置或将 ISCC.exe 加入 PATH。构建脚本会下载并校验固定版本的简体中文翻译。
+- 发布前使用真实 Mihomo 和历史发布包测试。将 `PATHDIAL_TEST_MIHOMO` 指向内核，将 `PATHDIAL_TEST_PACKAGES` 指向仓库的 `packages` 目录，再运行 `dotnet test PathDial.Tests`。
+- 使用 PowerShell 7 运行 `.\scripts\publish.ps1`。脚本生成安装程序、第三方源码包、可用的增量补丁和 `update.json`。首次构建会下载锁定版本的依赖并验证 SHA-256。可用 `.\scripts\test-installer.ps1 -Payload <发布目录>` 在隔离目录验证安装、覆盖修复和卸载。该测试跳过管理员权限、系统注册、快捷方式和计划任务变更。
+- Windows 0.1.4 是增量更新起点。构建脚本将原始 `PathDial.exe` 归档到本地 `artifacts/delta-bases/v版本号/`，请保留最终发布时的副本，换构建机时同步该目录。脚本默认从最近四个不低于 0.1.4 且早于目标版本的程序生成直达补丁。也可用 `-DeltaBase` 传入旧版主程序路径数组。构建器核对版本和复原结果，跳过大小达到安装包 85% 的补丁。没有基线仍可发布，更新器会用安装程序升级。
+- 每次发布在同一 GitHub 正式 Release 上传 `PathDial-版本号-win-x64-setup.exe`、`update.json`、`PathDial-版本号-third-party-sources.zip` 及清单中列出的增量补丁。在安装程序下载处标明对应源码链接。将同一组文件放在 `packages/v版本号/` 作为镜像，保持文件名和 SHA-256 一致。

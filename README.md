@@ -1,8 +1,15 @@
 # PathDial
 
-[下载 Windows x64 便携版](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.3-unified/packages/v0.1.3/PathDial-0.1.3-win-x64.zip) · [下载 Android APK](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.3-unified/packages/v0.1.3/PathDial-0.1.3-android.apk) · [SHA-256 校验值](packages/v0.1.3/SHA256SUMS.txt)
+[下载 Windows 0.1.4 安装程序](https://github.com/Enterner/PathDial/releases/download/v0.1.4/PathDial-0.1.4-win-x64-setup.exe) · [第三方源码](https://github.com/Enterner/PathDial/releases/download/v0.1.4/PathDial-0.1.4-third-party-sources.zip) · [更新清单和 SHA-256](packages/v0.1.4/update.json)
 
-PathDial 0.1.3 为 Windows 桌面端新增开机自启（基于任务计划程序静默提权启动）、耗时按钮旋转加载动画、节点列表单节点测速，以及启动时自动延续上次代理开关与网段规则状态。Android 端同步升级到 0.1.3，支持策略组拖动排序、多个节点并发测速和按钮加载动画，应用页精简为「我的应用」和「全部」。
+[Android 0.1.3 APK](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.3-unified/packages/v0.1.3/PathDial-0.1.3-android.apk) · [Android 校验值](packages/v0.1.3/SHA256SUMS.txt)
+
+## Windows 0.1.4
+
+- 首次提供中文安装向导和应用内增量更新。0.1.2、0.1.3 用户请从托盘退出旧版，运行一次安装包。0.1.4 是首个支持接收增量补丁的版本。
+- 已装过本次替换前的 0.1.4 用户也请手动覆盖安装一次。版本号不变，旧程序不会自动检测到同版本的新安装包。
+- 修复固定出口网卡回显。登录后自动恢复上次开启的代理，网卡未就绪时等待重试。
+- 仪表盘切换节点时，可在下拉列表中单独测速，无需切换线路。
 
 Android 10 及以上支持 arm64-v8a 和 x86_64。当前 APK 沿用本机测试签名，升级时请保留应用数据。详见 [Android 使用与构建说明](PathDial.Android/README.md)。
 
@@ -34,7 +41,15 @@ Android 10 及以上支持 arm64-v8a 和 x86_64。当前 APK 沿用本机测试�
 
 ## Windows 运行说明
 
-点击上方链接下载 Windows 便携版。升级前请从托盘退出旧版。完整解压后打开 `PathDial.exe`，出现 Windows 用户账户控制提示时请选择「是」。标准包包括 .NET 桌面运行时、Mihomo 和 ProxiFyre 联网安装程序。新电脑安装步骤、各引擎的前置条件和再分发说明见 [前置条件与随包分发](PREREQUISITES.md)。
+**首次安装**　从上方下载入口或 [GitHub Releases](https://github.com/Enterner/PathDial/releases) 下载 `PathDial-版本号-win-x64-setup.exe`。安装版默认放在 `Program Files\PathDial`，提供开始菜单入口、可选桌面快捷方式和卸载程序。安装完成时可选装 ProxiFyre。驱动安装需要联网。已有便携版的用户请先从托盘退出旧程序，安装后继续使用当前 Windows 用户的配置。旧目录无需移动。
+
+**日常更新**　安装版启动后以及每隔 6 小时检查 GitHub Releases。仅提示正式的 Windows 版本。点击「网络与设置 → 程序更新 → 一键更新」后，程序优先下载与当前 EXE 匹配的直达补丁，从本地复用未变化的数据块。没有合适的补丁、内核变化或补丁失败时，自动下载同一版安装程序并提取更新文件。更新器使用 GitHub 发布资产的 SHA-256 和 `update.json` 核对下载内容。
+
+下载和校验期间代理继续工作。程序准备好新文件后会断开代理，原位替换并自动重启。已有连接可能中断。若替换失败或新版在显示窗口前退出，会尝试恢复旧文件。安装版的上次备份位于程序目录下的 `.pathdial-previous`。用户设置和订阅缓存保留在 `%LocalAppData%\PathDial`，卸载时也会保留。
+
+开机自启会在当前用户登录后恢复上次的代理开关。固定出口未就绪时会等待，连接失败后每 30 秒重试，可点「取消恢复」。如果计划任务仍指向其他副本，可在设置里选择「改用当前版本自启」。
+
+新版 Windows 包内的 `Documentation.zip` 包含说明、许可证与第三方声明。对应第三方源码包与 Windows 安装程序 放在[同一版 GitHub Release](https://github.com/Enterner/PathDial/releases)，文件名为 `PathDial-版本号-third-party-sources.zip`。此前的 0.1.2 和 0.1.3 官方包已在主 ZIP 内附带源码。
 
 首启可以导入当前 Windows 用户的 VPN++ 设置。在「网络与设置」中可保存多个订阅，点击「使用」切换并恢复该订阅上次选择的节点。当前源码支持使用 Mihomo 热重载更新或切换订阅，已有连接可能中断。
 

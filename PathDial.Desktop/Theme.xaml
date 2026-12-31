@@ -109,7 +109,7 @@
   </Style>
   <Style x:Key="FieldCombo" TargetType="ComboBox">
     <Setter Property="MinHeight" Value="36"/>
-    <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+    <Setter Property="ToolTip" Value="{Binding SelectedItem, RelativeSource={RelativeSource Self}}"/>
     <Setter Property="Foreground" Value="{StaticResource Ink}"/>
     <Setter Property="Background" Value="{StaticResource Field}"/>
     <Setter Property="BorderBrush" Value="{StaticResource Stroke}"/>
@@ -156,7 +156,7 @@
                 </ControlTemplate>
               </ToggleButton.Template>
             </ToggleButton>
-            <TextBlock Text="{TemplateBinding Text}" TextTrimming="CharacterEllipsis"
+            <TextBlock Text="{Binding SelectedItem, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis"
                 VerticalAlignment="Center" Margin="11,0,32,0" IsHitTestVisible="False"/>
             <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True"
                 PopupAnimation="Fade" Focusable="False">

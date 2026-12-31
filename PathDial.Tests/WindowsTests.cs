@@ -304,6 +304,14 @@ public sealed class WindowsTests : IDisposable
     }
 
     [Fact]
+    public void AutoStartDetectsOtherInstallations()
+    {
+        var xml = AutoStart.BuildTaskXml(@"C:\Tools\A & B\PathDial.exe", "User");
+        Assert.Equal(@"C:\Tools\A & B\PathDial.exe", AutoStart.TargetFromXml(xml));
+        Assert.Null(AutoStart.TargetFromXml(xml.Replace("<Enabled>true", "<Enabled>false")));
+    }
+
+    [Fact]
     public void PersistsProxyAndSubnetActiveStates()
     {
         var store = new SettingsStore(root);

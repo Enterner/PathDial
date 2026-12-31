@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Diagnostics;
 using PathDial.Core;
 using PathDial.Windows;
 
@@ -12,12 +13,31 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (WindowsUpdate.IsInstalled && e.Args is ["--migrate-startup" or "--remove-startup"])
+        {
+            try
+            {
+                var previous = AutoStart.Target();
+                var here = string.Equals(previous, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
+                if (e.Args[0] == "--remove-startup" && here) AutoStart.SetEnabled(false);
+                if (e.Args[0] == "--migrate-startup" && !here && WindowsUpdate.VersionOf(previous) != null)
+                    AutoStart.SetEnabled(true);
+                Shutdown();
+            }
+            catch (Exception error)
+            {
+                Trace.TraceWarning("PathDial startup task: {0}", error.Message);
+                Shutdown(1);
+            }
+            return;
+        }
         var demo = e.Args.Contains("--demo", StringComparer.OrdinalIgnoreCase);
         var autoStarted = e.Args.Contains(AutoStart.LaunchArgument, StringComparer.OrdinalIgnoreCase);
         instance = new(false, demo ? @"Local\PathDial.Demo" : @"Local\PathDial.Desktop");
-        try { ownsInstance = instance.WaitOne(TimeSpan.Zero); }
-        catch (AbandonedMutexException) { ownsInstance = true; }
-        if (!ownsInstance)
+        var current = Environment.ProcessPath!;
+        var version = WindowsUpdate.VersionOf(current);
+        var updated = e.Args is ["--updated", _];
+        if (!Acquire(TimeSpan.Zero))
         {
             MessageBox.Show("PathDial 已在运行，可以从系统托盘恢复窗口。", "PathDial");
             Shutdown();
@@ -48,7 +68,12 @@ public partial class App : Application
 
         var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var configuration = loaded.Settings;
-        if (!File.Exists(configuration.Mihomo))
+        // A saved path to a bundled kernel follows the installation. Keep custom kernels unchanged.
+        var oldKernelDir = Path.GetDirectoryName(configuration.Mihomo);
+        var moveKernel = WindowsUpdate.IsInstalled && !string.IsNullOrEmpty(oldKernelDir) &&
+            Path.GetFileName(configuration.Mihomo).Equals("mihomo.exe", StringComparison.OrdinalIgnoreCase) &&
+            WindowsUpdate.VersionOf(Path.Combine(oldKernelDir, "PathDial.exe")) != null;
+        if (moveKernel || !File.Exists(configuration.Mihomo))
         {
             var executable = WindowsPlatform.FindExecutable("mihomo.exe",
                 Path.Combine(programFiles, "Clash Verge", "verge-mihomo.exe"));
@@ -69,6 +94,59 @@ public partial class App : Application
         var startHidden = !demo && autoStarted && configuration.MinimizeToTray;
         MainWindow = new MainWindow(viewModel, demo, startHidden);
         MainWindow.Show();
+        if (updated && WindowsUpdate.IsInstalled && version != null)
+            UpdateInstalledVersion(current, version);
+        if (updated && Guid.TryParseExact(e.Args[1], "N", out _) &&
+            EventWaitHandle.TryOpenExisting(@"Local\PathDial.Ready." + e.Args[1], out var signal))
+        {
+            using (signal) signal.Set();
+        }
+    }
+
+    private static void UpdateInstalledVersion(string current, Version version)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PathDial.Windows_is1", writable: true);
+            if (key?.GetValue("InstallLocation") is string location &&
+                string.Equals(Path.Combine(location, "PathDial.exe"), current, StringComparison.OrdinalIgnoreCase))
+                key.SetValue("DisplayVersion", version.ToString());
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+        {
+            Trace.TraceWarning("无法更新已安装版本号：{0}", e.Message);
+        }
+    }
+
+    private bool Acquire(TimeSpan timeout)
+    {
+        try { ownsInstance = instance!.WaitOne(timeout); }
+        catch (AbandonedMutexException) { ownsInstance = true; }
+        return ownsInstance;
+    }
+
+    private void ReleaseInstance()
+    {
+        if (ownsInstance) instance!.ReleaseMutex();
+        ownsInstance = false;
+    }
+
+    internal void FinishUpdate(PreparedUpdate update)
+    {
+        try
+        {
+            if (!update.InstallAndLaunch(ReleaseInstance))
+                MessageBox.Show("新版启动时间较长，已保留备份。请检查托盘中的 PathDial。", "PathDial");
+        }
+        catch (Exception error)
+        {
+            ReleaseInstance();
+            MessageBox.Show("更新未完成，请检查原目录及备份。\n" + error.Message, "PathDial");
+            try { Process.Start(new ProcessStartInfo(update.Target) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(update.Target)! }); }
+            catch (Exception restart) { MessageBox.Show("请手动打开原版：" + restart.Message, "PathDial"); }
+        }
+        finally { update.Dispose(); Shutdown(); }
     }
 
     protected override void OnExit(ExitEventArgs e)

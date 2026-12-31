@@ -1,5 +1,7 @@
 # 第三方声明
 
+新版 Windows 主包将许可与声明放在 `Documentation.zip`。下表中的源码路径位于独立的 `PathDial-版本号-third-party-sources.zip`，请在 [GitHub 下载目录](https://github.com/Enterner/PathDial/releases) 中选择与程序相同的版本。早期整合包中的路径位于主 ZIP。
+
 ## PathDial 运行时
 
 - WPF UI 与 WPF UI Abstractions 4.3.0 采用 MIT 许可。包内的 `licenses/WPF-UI-LICENSE.md` 和 `licenses/WPF-UI-NOTICES.txt` 来自 NuGet 包。

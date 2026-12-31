@@ -43,6 +43,12 @@ public partial class MainWindow : FluentWindow
             Icon = decoder.Frames.MaxBy(frame => frame.PixelWidth);
 
         DataContext = model;
+        UpdateStatus.Text = $"当前版本 {WindowsUpdate.VersionOf(Environment.ProcessPath)} · 自动检查 GitHub Releases，安装时会短暂断开代理并自动重启。";
+        if (demo || !WindowsUpdate.IsPublished)
+        {
+            UpdateButtons.Visibility = Visibility.Collapsed;
+            UpdateStatus.Text = "请在 Windows 安装版中使用更新功能。";
+        }
         NodePopup.DataContext = model;
         NodePopup.CustomPopupPlacementCallback = PositionPopup;
         trayMenu = new Forms.ContextMenuStrip();
@@ -117,6 +123,7 @@ public partial class MainWindow : FluentWindow
             if (!deliberateExit)
             {
                 refresh.Start();
+                if (!demo && WindowsUpdate.IsPublished) _ = WatchUpdatesAsync(updateLifetime.Token);
                 UpdateViewport();
             }
         };
@@ -161,15 +168,88 @@ public partial class MainWindow : FluentWindow
         else _ = ExitAsync();
     }
 
-    private async Task ExitAsync()
+    private Version? notifiedVersion;
+    private bool checkingUpdate;
+
+    private async Task WatchUpdatesAsync(CancellationToken token)
+    {
+        try
+        {
+            do
+            {
+                await CheckUpdateAsync(manual: false);
+                await Task.Delay(TimeSpan.FromHours(6), token);
+            } while (!token.IsCancellationRequested);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private async void OnCheckUpdate(object sender, RoutedEventArgs args) => await CheckUpdateAsync(manual: true);
+
+    private async Task CheckUpdateAsync(bool manual)
+    {
+        if (checkingUpdate || UpdateButtons.Visibility != Visibility.Visible || deliberateExit) return;
+        checkingUpdate = true;
+        if (manual) UpdateStatus.Text = "正在检查 GitHub Releases…";
+        try
+        {
+            var latest = await WindowsUpdate.LatestAsync(updateLifetime.Token);
+            if (deliberateExit || UpdateButtons.Visibility != Visibility.Visible) return;
+            var current = WindowsUpdate.VersionOf(Environment.ProcessPath);
+            if (latest != null && latest > current)
+            {
+                UpdateStatus.Text = $"当前版本 {current} · 发现新版 {latest}，安装时会短暂断开代理并自动重启。";
+                UpdateNow.Content = $"更新到 {latest}";
+                if (!manual && notifiedVersion != latest)
+                {
+                    notifiedVersion = latest;
+                    tray.ShowBalloonTip(4000, $"PathDial {latest} 可用", "可在「网络与设置 → 程序更新」一键升级。", Forms.ToolTipIcon.Info);
+                }
+            }
+            else if (manual)
+                UpdateStatus.Text = latest == null ? "GitHub 暂无 Windows 正式包。" : $"当前已是最新版本 {current}。";
+        }
+        catch (Exception)
+        {
+            if (manual && !deliberateExit && UpdateButtons.Visibility == Visibility.Visible)
+                UpdateStatus.Text = "无法检查 GitHub Releases，请检查网络后重试。";
+        }
+        finally { checkingUpdate = false; }
+    }
+
+    private readonly CancellationTokenSource updateLifetime = new();
+
+    private async void OnUpdate(object sender, RoutedEventArgs args)
+    {
+        UpdateButtons.Visibility = Visibility.Collapsed;
+        var token = updateLifetime.Token;
+        var progress = new Progress<string>(text => UpdateStatus.Text = text);
+        try
+        {
+            var current = Environment.ProcessPath!;
+            UpdateStatus.Text = "正在准备更新…";
+            using var update = await Task.Run(() => WindowsUpdate.PrepareAsync(current, progress, token), token);
+            if (deliberateExit) return;
+            if (update == null) { UpdateStatus.Text = $"当前已是最新版本 {WindowsUpdate.VersionOf(current)}。"; return; }
+            if (!model.CanManageSubscriptions) { UpdateStatus.Text = "请等待当前操作完成后重试。"; return; }
+            await ExitAsync(update);
+        }
+        catch (OperationCanceledException) { UpdateStatus.Text = "更新已取消或请求超时。"; }
+        catch (Exception error) { UpdateStatus.Text = "更新未完成：" + error.Message; }
+        finally { UpdateButtons.Visibility = Visibility.Visible; }
+    }
+
+    private async Task ExitAsync(PreparedUpdate? update = null)
     {
         if (deliberateExit) return;
         deliberateExit = true;
+        updateLifetime.Cancel();
         refresh.Stop();
         NodePopup.IsOpen = false;
         try { await model.DisposeAsync(); }
         catch (Exception error)
         {
+            update = null;
             System.Windows.MessageBox.Show(this, error is PathDialException ? error.Message :
                 "释放接管资源时发生 Windows 错误。", "PathDial", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -181,7 +261,8 @@ public partial class MainWindow : FluentWindow
             trayIcon?.Dispose();
             canClose = true;
             Close();
-            Application.Current.Shutdown();
+            if (update != null) ((App)Application.Current).FinishUpdate(update);
+            else Application.Current.Shutdown();
         }
     }
 
@@ -448,6 +529,7 @@ public partial class MainWindow : FluentWindow
 
     private async void OnDropdownKey(object sender, System.Windows.Input.KeyEventArgs args)
     {
+        if (args.Key == Key.Enter && args.OriginalSource is DependencyObject source && FindAncestor<Button>(source) is not null) return;
         if (args.Key is not (Key.Escape or Key.Enter or Key.Tab)) return;
         if (args.Key != Key.Tab) args.Handled = true;
         var selected = DropdownNodes.SelectedItem as NodeRow;
@@ -504,6 +586,8 @@ public partial class MainWindow : FluentWindow
         model.FavoritesOnly = model.HideFailed = false;
         NodeList.ScrollIntoView(selected);
     }
+
+    private async void OnUseCurrentVersion(object sender, RoutedEventArgs args) => await model.SetAutoStartAsync(true);
 
     private async void OnTestNode(object sender, RoutedEventArgs args)
     {
