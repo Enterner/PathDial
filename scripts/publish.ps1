@@ -93,8 +93,9 @@ function Get-ReleaseFileRecord([string]$Path) {
     }
 }
 $files = [ordered]@{}
+$outputRoot = $output.TrimEnd('\', '/')
 foreach ($file in Get-ChildItem -LiteralPath $output -File -Recurse | Sort-Object FullName) {
-    $relative = [IO.Path]::GetRelativePath($output, $file.FullName).Replace('\','/')
+    $relative = $file.FullName.Substring($outputRoot.Length + 1).Replace('\','/')
     $files[$relative] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $manifest = Join-Path $artifacts 'update.json'

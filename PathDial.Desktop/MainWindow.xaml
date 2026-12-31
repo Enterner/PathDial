@@ -772,8 +772,7 @@
                 <TextBlock Text="程序更新" Style="{StaticResource SectionTitle}"/>
                 <TextBlock x:Name="UpdateStatus" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8"/>
                 <WrapPanel x:Name="UpdateButtons" IsEnabled="{Binding CanManageSubscriptions}">
-                  <ui:Button Content="检查更新" Click="OnCheckUpdate" Margin="0,0,8,4"/>
-                  <ui:Button x:Name="UpdateNow" Content="一键更新" Appearance="Primary" Click="OnUpdate" Margin="0,0,8,4"/>
+                  <ui:Button x:Name="UpdateAction" Content="检查更新" Click="OnUpdateAction" Margin="0,0,8,4"/>
                 </WrapPanel>
               </StackPanel>
             </Border>

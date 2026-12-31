@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.pathdial.android" android:versionCode="6" android:versionName="0.1.3">
+    package="io.pathdial.android" android:versionCode="8" android:versionName="0.1.5">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <queries>
         <package android:name="com.google.android.googlequicksearchbox"/>
         <package android:name="com.google.android.apps.bard"/>
@@ -41,5 +42,6 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-started per-app VPN tunnel"/>
         </service>
+        <receiver android:name=".InstallReceiver" android:exported="false"/>
     </application>
 </manifest>

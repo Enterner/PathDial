@@ -44,6 +44,13 @@ public final class Dial extends Application {
     private volatile int generation;
     private volatile int probe;
     private final ExecutorService healthWorker = Executors.newSingleThreadExecutor();
+    private final ExecutorService updateWorker = Executors.newSingleThreadExecutor();
+    private static final long UPDATE_CHECK_INTERVAL_MS = 6L * 3600L * 1000L;
+    volatile AppUpdate.Release availableUpdate;
+    volatile boolean checkingUpdate;
+    volatile boolean downloadingUpdate;
+    volatile String updateStatus = "";
+    private volatile long lastUpdateCheckAt;
     private final Deque<String> events = new ArrayDeque<>();
     volatile String health = "";
     volatile long checkedAt;
@@ -1231,5 +1238,94 @@ public final class Dial extends Application {
         upSpeed = 0;
         downSpeed = 0;
         lastSampleAt = 0;
+    }
+
+    String appVersion() {
+        return AppUpdate.currentVersion(this);
+    }
+
+    String updateSummary() {
+        if (!updateStatus.isEmpty()) return updateStatus;
+        AppUpdate.Release release = availableUpdate;
+        if (release != null) return "当前版本 " + appVersion() + " · 发现新版 " + release.version;
+        return "当前版本 " + appVersion() + " · GitHub Releases";
+    }
+
+    void checkUpdateIfDue() {
+        if (checkingUpdate || downloadingUpdate) return;
+        long now = SystemClock.elapsedRealtime();
+        if (lastUpdateCheckAt != 0 && now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS) return;
+        checkUpdate(false);
+    }
+
+    void checkUpdate(boolean manual) {
+        if (checkingUpdate || downloadingUpdate) return;
+        checkingUpdate = true;
+        if (manual) updateStatus = "正在检查 GitHub Releases…";
+        changed(false);
+        updateWorker.execute(() -> {
+            try {
+                lastUpdateCheckAt = SystemClock.elapsedRealtime();
+                AppUpdate.Release latest = AppUpdate.latestRelease();
+                String current = appVersion();
+                int[] currentParts = AppUpdate.parseVersion(current);
+                if (latest != null && currentParts != null && AppUpdate.compareVersions(latest.parts, currentParts) > 0) {
+                    availableUpdate = latest;
+                    updateStatus = "当前版本 " + current + " · 发现新版 " + latest.version;
+                } else {
+                    availableUpdate = null;
+                    if (manual) {
+                        updateStatus = latest == null
+                                ? "GitHub 暂无 Android 正式包"
+                                : "当前已是最新版本 " + current;
+                    }
+                }
+            } catch (Exception e) {
+                if (manual) updateStatus = "无法检查 GitHub Releases，请检查网络后重试";
+            } finally {
+                checkingUpdate = false;
+                changed(false);
+            }
+        });
+    }
+
+    void applyUpdate() {
+        AppUpdate.Release target = availableUpdate;
+        if (target == null || checkingUpdate || downloadingUpdate) return;
+        downloadingUpdate = true;
+        updateStatus = "正在准备下载 " + target.version + "…";
+        changed(false);
+        updateWorker.execute(() -> {
+            try {
+                File apk = AppUpdate.downloadVerified(this, target, message -> {
+                    updateStatus = message;
+                    changed(true);
+                });
+                updateStatus = "正在校验并准备安装 " + target.version + "…";
+                changed(true);
+                AppUpdate.install(this, apk);
+                updateStatus = "请在系统弹窗中确认更新到 " + target.version;
+                changed(false);
+            } catch (Exception e) {
+                downloadingUpdate = false;
+                String msg = e.getMessage();
+                updateStatus = "更新未完成：" + (msg == null || msg.isEmpty() ? e.getClass().getSimpleName() : msg);
+                changed(false);
+            }
+        });
+    }
+
+    void onInstallPrompted() {
+        downloadingUpdate = false;
+        AppUpdate.Release target = availableUpdate;
+        if (target != null) updateStatus = "请在系统弹窗中确认更新到 " + target.version;
+        changed(false);
+    }
+
+    void onInstallResult(boolean ok, String message) {
+        downloadingUpdate = false;
+        if (ok) availableUpdate = null;
+        updateStatus = message;
+        changed(false);
     }
 }
