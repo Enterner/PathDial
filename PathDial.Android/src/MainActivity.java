@@ -32,15 +32,13 @@ public final class MainActivity extends Design implements Dial.Listener {
     private String search = "";
     private final String[] queries = {"", "", "", ""};
     private final int[] positions = new int[4], offsets = new int[4];
-    private boolean allApps;
     private boolean shownConnected;
     private String shownBusy = "";
-    private boolean sortDelay, hideFailed, starredOnly, nodeVisited;
+    private boolean nodeVisited;
     private String scanning = "";
     private ProgressBar activityProgress;
     private ScrollView subscriptionsScroll, dashboardScroll;
     private TextView connectionsButton;
-    private LinearLayout filters;
     private TextView totals;
     private String shownPreset = "", shownProfile = "", lastNodeProfile = "";
     private int loadId;
@@ -53,10 +51,6 @@ public final class MainActivity extends Design implements Dial.Listener {
         dial = (Dial)getApplication();
         if (saved != null) {
             tab = saved.getInt("tab");
-            allApps = saved.getBoolean("allApps");
-            sortDelay = saved.getBoolean("sort");
-            hideFailed = saved.getBoolean("hide");
-            starredOnly = saved.getBoolean("stars");
             nodeVisited = saved.getBoolean("nodeVisited");
             lastNodeProfile = saved.getString("lastNodeProfile", "");
             for (int i = 1; i <= 2; i++) {
@@ -75,10 +69,6 @@ public final class MainActivity extends Design implements Dial.Listener {
     @Override protected void onSaveInstanceState(Bundle data) {
         remember();
         data.putInt("tab", tab);
-        data.putBoolean("allApps", allApps);
-        data.putBoolean("sort", sortDelay);
-        data.putBoolean("hide", hideFailed);
-        data.putBoolean("stars", starredOnly);
         data.putBoolean("nodeVisited", nodeVisited);
         data.putString("lastNodeProfile", lastNodeProfile);
         for (int i = 1; i <= 2; i++) {
@@ -179,9 +169,21 @@ public final class MainActivity extends Design implements Dial.Listener {
         if (tab == 0) {
             if (nodeTitle != null && !dial.node().isEmpty()) nodeTitle.setText(dial.activeDisplayLabel());
             if (nodeDelay != null) showActiveLatency(nodeDelay);
-            if (updateSummaryView != null) updateSummaryView.setText(dial.updateSummary());
+            refreshUpdateRow();
         }
         updateProgress();
+    }
+
+    private void refreshUpdateRow() {
+        if (updateSummaryView != null) updateSummaryView.setText(dial.updateSummary());
+        if (updateButton != null) {
+            AppUpdate.Release release = dial.availableUpdate;
+            boolean hasUpdate = release != null;
+            updateButton.setText(hasUpdate ? "更新到 " + release.version : "检查更新");
+            updateButton.setTextColor(hasUpdate ? BG : MINT);
+            updateButton.setBackground(shape(hasUpdate ? MINT : INSET, 13, 0));
+            loading(updateButton, dial.checkingUpdate || dial.downloadingUpdate);
+        }
     }
 
     private void updateProgress() {
@@ -199,7 +201,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     private String presetLabel() {
         String name = dial.presetName();
         if (name.length() > 8) name = name.substring(0, 8) + "…";
-        return name + " ▾";
+        return name;
     }
 
     private void render() {
@@ -213,7 +215,6 @@ public final class MainActivity extends Design implements Dial.Listener {
         strategyHeader = null;
         rows = null;
         list = null;
-        filters = null;
         shownProfile = dial.current();
         shownPreset = dial.currentPresetId();
         LinearLayout top = box(true);
@@ -235,9 +236,9 @@ public final class MainActivity extends Design implements Dial.Listener {
             testButton = action(testText(), false, this::testVisible);
             top.addView(testButton);
         } else if (tab == 2) {
-            presetButton = action(presetLabel(), false, this::openPresetManager);
+            presetButton = withIcon(action(presetLabel(), false, this::openPresetManager), 9, true, MINT);
             top.addView(presetButton);
-        } else if (tab == 3) top.addView(loading(action("＋ 添加", true, () -> edit(null, null)), dial.working("import")));
+        } else if (tab == 3) top.addView(loading(withIcon(action("添加", true, () -> edit(null, null)), 10, false, BG), dial.working("import")));
         add(root, top, 0);
         content = box(false);
         content.setGravity(Gravity.TOP);
@@ -282,13 +283,15 @@ public final class MainActivity extends Design implements Dial.Listener {
         updateProgress();
     }
 
-    private TextView metric(LinearLayout row, String caption, String value) {
+    private TextView metric(LinearLayout row, int icon, int iconColor, String caption, String value) {
         LinearLayout item = box(false);
+        item.setGravity(Gravity.CENTER);
         TextView title = label(caption, 12, SUB, false);
-        TextView figure = line(value, 16, TEXT, true);
         title.setGravity(Gravity.CENTER);
+        withIcon(title, icon, false, iconColor);
+        TextView figure = line(value, 16, TEXT, true);
         figure.setGravity(Gravity.CENTER);
-        add(item, title, 0);
+        item.addView(title, new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT));
         add(item, figure, 5);
         flex(row, item);
         return figure;
@@ -309,8 +312,8 @@ public final class MainActivity extends Design implements Dial.Listener {
         pad(hero, 5, 10);
         String start = on ? "断开" : (noNode ? "添加订阅" : (noApps ? "选择应用" : "连接"));
         add(hero, power(on, shownBusy.isEmpty() ? start : shownBusy, !shownBusy.isEmpty(), this::connect), 0);
-        String desc = on ? "VPN 已连接 · 仅代理主应用与关联组件" : noNode ? "导入订阅，开始配置代理"
-                : noApps ? "为当前预设选择需要代理的应用" : "已就绪，点击连接启动代理";
+        String desc = on ? "VPN 已连接" : noNode ? "请先添加订阅"
+                : noApps ? "请选择代理应用" : "已就绪";
         TextView subtitle = label(desc, 13, SUB, false);
         subtitle.setGravity(Gravity.CENTER);
         add(hero, subtitle, 0);
@@ -320,9 +323,9 @@ public final class MainActivity extends Design implements Dial.Listener {
         lp.setMargins(dp(14), dp(14), dp(14), dp(12));
         hero.addView(rule, lp);
         LinearLayout metrics = box(true);
-        clock = metric(metrics, "连接时长", "00:00");
-        up = metric(metrics, "↑ 上传", "0B/s");
-        down = metric(metrics, "↓ 下载", "0B/s");
+        clock = metric(metrics, 14, SUB, "连接时长", "00:00");
+        up = metric(metrics, 7, 0xffc0aeff, "上传", "0B/s");
+        down = metric(metrics, 8, MINT, "下载", "0B/s");
         add(hero, metrics, 0);
         totals = label("", 12, SUB, false);
         totals.setGravity(Gravity.CENTER);
@@ -349,7 +352,7 @@ public final class MainActivity extends Design implements Dial.Listener {
         int depCount = dial.activeDeps().size();
         String appSummary = dial.apps().size() + " 个主应用 · " + depCount + " 个关联";
         LinearLayout apps = dashboardRow(2, "按应用代理", appSummary, () -> go(2));
-        TextView preset = action(presetLabel(), false, this::openPresetManager);
+        TextView preset = withIcon(action(presetLabel(), false, this::openPresetManager), 9, true, MINT);
         preset.setMaxWidth(dp(120));
         preset.setSingleLine();
         preset.setEllipsize(TextUtils.TruncateAt.END);
@@ -488,12 +491,12 @@ public final class MainActivity extends Design implements Dial.Listener {
 
     private void subscriptions() {
         int count = dial.profiles().length();
-        add(content, label(dial.locked() ? dial.busy : "共 " + count + " 个订阅  ·  支持连接中直接管理", 13, SUB, false), 3);
+        add(content, label(dial.locked() ? dial.busy : "共 " + count + " 个订阅", 13, SUB, false), 3);
         if (count == 0) {
             LinearLayout empty = card(false, false);
-            add(empty, label("添加第一个订阅", 20, TEXT, true), 0);
-            add(empty, label("粘贴订阅链接，或导入包含节点的 Clash YAML 文件。地址和节点将加密保存在本机。", 15, SUB, false), 10);
-            add(empty, action("添加订阅链接", true, () -> edit(null, null)), 22);
+            add(empty, label("添加订阅", 20, TEXT, true), 0);
+            add(empty, label("支持远程订阅链接或本地 YAML 文件", 14, SUB, false), 8);
+            add(empty, action("添加订阅链接", true, () -> edit(null, null)), 20);
             add(empty, action("从文件导入", false, this::pickFile), 10);
             add(content, empty, 20);
         }
@@ -656,7 +659,7 @@ public final class MainActivity extends Design implements Dial.Listener {
 
     private String testText() {
         return dial.remaining > 0 ? "停止 · 剩余 " + dial.remaining :
-                (search.isEmpty() && !hideFailed && !starredOnly ? "全部测速" : "测速筛选结果");
+                (search.isEmpty() ? "全部测速" : "测速筛选结果");
     }
     private void showLatency(TextView view, String name) {
         Integer ms = dial.latency(name);
@@ -690,7 +693,6 @@ public final class MainActivity extends Design implements Dial.Listener {
             if (!lastNodeProfile.isEmpty()) {
                 search = queries[1] = "";
                 positions[1] = offsets[1] = 0;
-                hideFailed = starredOnly = false;
             }
             nodeVisited = false;
             lastNodeProfile = dial.current();
@@ -705,18 +707,6 @@ public final class MainActivity extends Design implements Dial.Listener {
         params.leftMargin = dp(6);
         tools.addView(clear, params);
         add(content, tools, 12);
-        filters = box(true);
-        if (tab == 2) {
-            filters.setBackground(shape(PANEL, 14, LINE));
-            pad(filters, 4, 4);
-            add(content, filters, 9);
-        } else {
-            HorizontalScrollView options = new HorizontalScrollView(this);
-            options.setHorizontalScrollBarEnabled(false);
-            options.addView(filters);
-            add(content, options, 9);
-        }
-        showOptions();
         list = new ListView(this);
         list.setDivider(null);
         list.setVerticalScrollBarEnabled(false);
@@ -747,62 +737,8 @@ public final class MainActivity extends Design implements Dial.Listener {
         restore();
         if (tab == 1 && !nodeVisited) {
             nodeVisited = true;
-            if (dial.groups().length() == 0 && !rows.visible.isEmpty() &&
-                    !dial.node().equals(rows.visible.get(0).name)) locate(false);
-            else list.setSelection(0);
-        }
-    }
-
-    private void option(String text, boolean enabled, Runnable step) {
-        TextView chip = action(text, false, () -> {
-            step.run();
-            if (filters == null || rows == null) return;
-            showOptions();
-            rows.filter();
             list.setSelection(0);
-        });
-        chip.setTextSize(13);
-        chip.setMinHeight(dp(38));
-        pad(chip, 11, 7);
-        chip.setBackground(shape(enabled ? ACTIVE : PANEL, 12, enabled ? 0xff307964 : LINE));
-        chip.setTextColor(enabled ? MINT : SUB);
-        chip.setSelected(enabled);
-        if (tab == 2) {
-            if (!enabled) chip.setBackground(null);
-            chip.setMinHeight(dp(42));
-            flex(filters, chip);
-        } else {
-            filters.addView(chip);
-            gap(filters, 6);
         }
-    }
-
-    private void showOptions() {
-        filters.removeAllViews();
-        if (tab == 2) {
-            option("我的应用", !allApps, () -> allApps = false);
-            option("全部", allApps, () -> allApps = true);
-        } else {
-            option("延迟 ↑", sortDelay, () -> sortDelay = !sortDelay);
-            option("★ 收藏", starredOnly, () -> starredOnly = !starredOnly);
-            option("隐藏失败", hideFailed, () -> hideFailed = !hideFailed);
-            option("定位", false, () -> content.post(() -> { if (tab == 1) locate(true); }));
-        }
-    }
-
-    private void locate(boolean clearFilters) {
-        if (rows == null || list == null) return;
-        if (clearFilters && (!search.isEmpty() || starredOnly || hideFailed)) {
-            search = "";
-            starredOnly = hideFailed = nodeVisited = false;
-            positions[1] = offsets[1] = 0;
-            render();
-            return;
-        }
-        if (!dial.selectedGroupId().isEmpty()) { list.setSelection(0); return; }
-        int offset = list.getHeaderViewsCount();
-        for (int i = 0; i < rows.getCount(); i++)
-            if (dial.node().equals(rows.visible.get(i).name)) { list.setSelection(i + offset); return; }
     }
 
     // ==================== Strategy Groups ====================
@@ -821,7 +757,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             bar.addView(loading(importBtn, dial.working("importGroup")));
             gap(bar, 6);
         }
-        TextView addBtn = action("＋ 新建", true, () -> openStrategyGroupEditor(null));
+        TextView addBtn = withIcon(action("新建", true, () -> openStrategyGroupEditor(null)), 10, false, BG);
         addBtn.setTextSize(12);
         addBtn.setMinHeight(dp(34));
         pad(addBtn, 11, 6);
@@ -963,10 +899,10 @@ public final class MainActivity extends Design implements Dial.Listener {
 
         LinearLayout memberHeader = box(true);
         flex(memberHeader, label("节点顺序", 13, SUB, false));
-        TextView addMemberBtn = action("＋ 添加节点", true, () -> {
+        TextView addMemberBtn = withIcon(action("添加节点", true, () -> {
             nameInput.clearFocus();
             openCrossSubNodePicker(members, membersContainer::render);
-        });
+        }), 10, false, BG);
         addMemberBtn.setTextSize(12);
         addMemberBtn.setMinHeight(dp(34));
         pad(addMemberBtn, 10, 6);
@@ -1539,14 +1475,10 @@ public final class MainActivity extends Design implements Dial.Listener {
                 for (int i = 0; i < items.length(); i++) {
                     JSONObject p = items.optJSONObject(i);
                     AppInfo node = new AppInfo(p.optString("name"), p.optString("type"), null);
-                    if (!matches(node, key) || (starredOnly && !stars.contains(node.name))) continue;
-                    if (hideFailed && Integer.valueOf(-1).equals(dial.latency(node.name))) continue;
+                    if (!matches(node, key)) continue;
                     visible.add(node);
                 }
-                if (sortDelay) visible.sort(Comparator.comparingInt(a -> {
-                    Integer ms = dial.latency(a.name);
-                    return ms == null || ms == 0 ? Integer.MAX_VALUE-1 : ms < 0 ? Integer.MAX_VALUE : ms;
-                }));
+                visible.sort(Comparator.comparingInt(a -> stars.contains(a.name) ? 0 : 1));
                 testButton.setText(testText());
             } else if (applications != null) {
                 library = dial.library();
@@ -1554,16 +1486,13 @@ public final class MainActivity extends Design implements Dial.Listener {
                 mainApps = dial.apps();
                 linked = dial.activeDeps();
                 for (AppInfo a : applications) {
-                    if ((allApps || library.contains(a.pkg)) && matches(a, key)) visible.add(a);
+                    if (matches(a, key)) visible.add(a);
                 }
-                if (allApps) visible.sort(Comparator.comparingInt(a ->
-                        library.contains(a.pkg) ? 0 : linked.contains(a.pkg) ? 1 : 2));
+                visible.sort(Comparator.comparingInt(a ->
+                        mainApps.contains(a.pkg) ? 0 : library.contains(a.pkg) ? 1 : linked.contains(a.pkg) ? 2 : 3));
             }
-            if (visible.isEmpty()) headline.setText(loading && tab == 2 ? "正在读取应用…" :
-                    tab == 2 && !allApps && library.isEmpty() ? "在「全部」中添加应用，默认关闭代理" :
-                    tab == 1 && starredOnly ? "没有匹配的收藏，点星标收藏节点" : "没有匹配的结果，试试其他筛选条件");
-            else headline.setText(tab == 1 ? "显示 " + visible.size() + " / " + dial.nodes().length()
-                    + " 个节点 · 长按查看测速记录" : summary());
+            if (visible.isEmpty()) headline.setText(loading && tab == 2 ? "正在读取应用…" : "无匹配结果");
+            else headline.setText(tab == 1 ? visible.size() + " / " + dial.nodes().length() + " 个节点" : summary());
             notifyDataSetChanged();
         }
         boolean matches(AppInfo a, String key) {
@@ -1586,8 +1515,8 @@ public final class MainActivity extends Design implements Dial.Listener {
         final TextView title = line("", 15, TEXT, true);
         final TextView info = line("", 12, SUB, false);
         final boolean node;
-        TextView latency, depsBtn, star;
-        ImageView icon;
+        TextView latency, depsBtn;
+        ImageView icon, star;
         TextView check;
         AppInfo data;
 
@@ -1605,8 +1534,8 @@ public final class MainActivity extends Design implements Dial.Listener {
             flex(card, names);
             gap(card, 8);
             if (node) {
-                star = label("☆", 23, SUB, false);
-                star.setGravity(Gravity.CENTER);
+                star = new ImageView(MainActivity.this);
+                star.setScaleType(ImageView.ScaleType.CENTER);
                 click(star, () -> dial.favorite(data.name));
                 card.addView(star, dp(42), dp(44));
                 latency = action("", false, () -> dial.testNode(data.name));
@@ -1651,8 +1580,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             title.setTextColor(selected ? MINT : TEXT);
             if (node) {
                 boolean favorite = rows.stars.contains(a.name);
-                star.setText(favorite ? "★" : "☆");
-                star.setTextColor(favorite ? 0xffffd07e : SUB);
+                star.setImageDrawable(iconDrawable(favorite ? 13 : 12, 19, favorite ? 0xffffd07e : SUB));
                 star.setContentDescription((favorite ? "取消收藏 " : "收藏 ") + a.name);
                 info.setText((selected ? "当前  ·  " : "") + a.pkg);
                 showLatency(latency, a.name);

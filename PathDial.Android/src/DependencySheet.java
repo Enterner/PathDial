@@ -59,7 +59,7 @@ final class DependencySheet {
         scroll.addView(center);
         items = ui.box(false);
         ui.add(center, items, 0);
-        ui.add(center, ui.action("＋ 添加应用或系统服务", false, this::pick), 10);
+        ui.add(center, ui.withIcon(ui.action("添加应用或系统服务", false, this::pick), 10, false, Design.MINT), 10);
 
         CheckBox only = new CheckBox(ui);
         only.setText("仅对「" + dial.presetName() + "」生效");

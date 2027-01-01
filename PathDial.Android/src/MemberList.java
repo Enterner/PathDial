@@ -68,8 +68,9 @@ final class MemberList extends LinearLayout {
                 ui.pad(tag, 6, 0);
                 row.addView(tag);
             }
-            TextView remove = ui.label("×", 21, SUB, false);
-            remove.setGravity(Gravity.CENTER);
+            ImageView remove = new ImageView(ui);
+            remove.setImageDrawable(ui.iconDrawable(11, 16, SUB));
+            remove.setScaleType(ImageView.ScaleType.CENTER);
             Runnable bind = () -> {
                 JSONObject member = members.get(index);
                 String name = member.optString("name");

@@ -43,7 +43,7 @@ public partial class MainWindow : FluentWindow
             Icon = decoder.Frames.MaxBy(frame => frame.PixelWidth);
 
         DataContext = model;
-        UpdateStatus.Text = $"当前版本 {WindowsUpdate.VersionOf(Environment.ProcessPath)} · 自动检查 GitHub Releases，安装时会短暂断开代理并自动重启。";
+        UpdateStatus.Text = $"当前版本 {WindowsUpdate.VersionOf(Environment.ProcessPath)}";
         if (demo || !WindowsUpdate.IsPublished)
         {
             UpdateButtons.Visibility = Visibility.Collapsed;
@@ -220,7 +220,7 @@ public partial class MainWindow : FluentWindow
             if (latest != null && latest > current)
             {
                 availableUpdate = latest;
-                UpdateStatus.Text = $"当前版本 {current} · 发现新版 {latest}，安装时会短暂断开代理并自动重启。";
+                UpdateStatus.Text = $"当前版本 {current} · 发现新版 {latest}";
                 if (!manual && notifiedVersion != latest)
                 {
                     notifiedVersion = latest;

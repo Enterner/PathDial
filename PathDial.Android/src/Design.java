@@ -132,50 +132,124 @@ abstract class Design extends Activity {
         return t;
     }
 
+    TextView withIcon(TextView button, int icon, boolean end, int color) {
+        Drawable d = iconDrawable(icon, 14, color);
+        button.setCompoundDrawablesRelative(end ? null : d, null, end ? d : null, null);
+        button.setCompoundDrawablePadding(dp(5));
+        return button;
+    }
+
+    Drawable iconDrawable(int index, int sizeDp, int color) {
+        int size = dp(sizeDp);
+        Drawable drawable = new Drawable() {
+            @Override public void draw(Canvas canvas) {
+                Rect b = getBounds();
+                if (b.isEmpty()) return;
+                canvas.save();
+                canvas.translate(b.left, b.top);
+                canvas.scale(b.width() / 24f, b.height() / 24f);
+                drawVectorIcon(canvas, index, color, true);
+                canvas.restore();
+            }
+            @Override public void setAlpha(int alpha) {}
+            @Override public void setColorFilter(ColorFilter colorFilter) {}
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+        drawable.setBounds(0, 0, size, size);
+        return drawable;
+    }
+
+    private static void drawVectorIcon(Canvas c, int index, int color, boolean selected) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setStrokeWidth(1.85f);
+        p.setColor(color);
+        switch (index) {
+            case 0:
+                c.drawArc(3,3,21,21,-50,280,false,p);
+                c.drawLine(12,2,12,11,p);
+                break;
+            case 1:
+                for (int i = 0; i < 4; i++) c.drawLine(4+5*i,20,4+5*i,16-4*i,p);
+                break;
+            case 2:
+                for (int i : new int[]{3,14}) for (int j : new int[]{3,14})
+                    c.drawRoundRect(i,j,i+7,j+7,2,2,p);
+                break;
+            case 3:
+                c.drawRoundRect(3,6,21,21,3,3,p);
+                c.drawLine(6,2,18,2,p);
+                c.drawLine(8,11,16,11,p);
+                c.drawLine(8,16,13,16,p);
+                break;
+            case 4:
+                if (!selected) break;
+                c.drawLine(6,12,10,16,p);
+                c.drawLine(10,16,18,7,p);
+                break;
+            case 5:
+                c.drawLine(9,6,15,12,p);
+                c.drawLine(15,12,9,18,p);
+                break;
+            case 6:
+                c.drawLine(12,4,12,15,p);
+                c.drawLine(8,11,12,15,p);
+                c.drawLine(16,11,12,15,p);
+                c.drawLine(5,19,19,19,p);
+                break;
+            case 7:
+                c.drawLine(12,19,12,5,p);
+                c.drawLine(7,10,12,5,p);
+                c.drawLine(17,10,12,5,p);
+                break;
+            case 8:
+                c.drawLine(12,5,12,19,p);
+                c.drawLine(7,14,12,19,p);
+                c.drawLine(17,14,12,19,p);
+                break;
+            case 9:
+                c.drawLine(6,9,12,15,p);
+                c.drawLine(12,15,18,9,p);
+                break;
+            case 10:
+                c.drawLine(12,5,12,19,p);
+                c.drawLine(5,12,19,12,p);
+                break;
+            case 11:
+                c.drawLine(7,7,17,17,p);
+                c.drawLine(17,7,7,17,p);
+                break;
+            case 12:
+            case 13: {
+                Path star = new Path();
+                float[] pts = {12f,3.2f, 14.7f,8.8f, 20.8f,9.6f, 16.4f,13.9f, 17.5f,20.0f,
+                        12f,17.0f, 6.5f,20.0f, 7.6f,13.9f, 3.2f,9.6f, 9.3f,8.8f};
+                star.moveTo(pts[0], pts[1]);
+                for (int i = 2; i < pts.length; i += 2) star.lineTo(pts[i], pts[i + 1]);
+                star.close();
+                if (index == 13) {
+                    p.setStyle(Paint.Style.FILL_AND_STROKE);
+                    p.setStrokeWidth(1.2f);
+                }
+                c.drawPath(star, p);
+                break;
+            }
+            case 14:
+                c.drawCircle(12,12,8.5f,p);
+                c.drawLine(12,7.5f,12,12,p);
+                c.drawLine(12,12,15.5f,14,p);
+                break;
+        }
+    }
+
     // Paths use a 24 dp viewport and identical stroke weights across the navigation bar.
     View glyph(int index, int color) {
         return new View(this) {
             @Override protected void onDraw(Canvas c) {
                 c.scale(getWidth()/24f, getHeight()/24f);
-                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeCap(Paint.Cap.ROUND);
-                p.setStrokeJoin(Paint.Join.ROUND);
-                p.setStrokeWidth(1.85f);
-                p.setColor(color);
-                switch (index) {
-                    case 0:
-                        c.drawArc(3,3,21,21,-50,280,false,p);
-                        c.drawLine(12,2,12,11,p);
-                        break;
-                    case 1:
-                        for (int i = 0; i < 4; i++) c.drawLine(4+5*i,20,4+5*i,16-4*i,p);
-                        break;
-                    case 2:
-                        for (int i : new int[]{3,14}) for (int j : new int[]{3,14})
-                            c.drawRoundRect(i,j,i+7,j+7,2,2,p);
-                        break;
-                    case 3:
-                        c.drawRoundRect(3,6,21,21,3,3,p);
-                        c.drawLine(6,2,18,2,p);
-                        c.drawLine(8,11,16,11,p);
-                        c.drawLine(8,16,13,16,p);
-                        break;
-                    case 4:
-                        if (!isSelected()) break;
-                        c.drawLine(6,12,10,16,p);
-                        c.drawLine(10,16,18,7,p);
-                        break;
-                    case 5:
-                        c.drawLine(9,6,15,12,p);
-                        c.drawLine(15,12,9,18,p);
-                        break;
-                    case 6:
-                        c.drawLine(12,4,12,15,p);
-                        c.drawLine(8,11,12,15,p);
-                        c.drawLine(16,11,12,15,p);
-                        c.drawLine(5,19,19,19,p);
-                }
+                drawVectorIcon(c, index, color, isSelected());
             }
         };
     }
