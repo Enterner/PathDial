@@ -1317,22 +1317,28 @@ public final class MainActivity extends Design implements Dial.Listener {
     }
 
     private String routeLabel(String pkg) {
-        return rows.routes.getOrDefault(dial.route(pkg), "线路失效 · 已阻断");
+        return (dial.ruleMode(pkg) ? "规则代理 · " : "全局代理 · ") + rows.routes.getOrDefault(dial.route(pkg), "线路失效 · 已阻断");
     }
 
     private void pickRoute(AppInfo app) {
         String current = dial.route(app.pkg);
+        String[] selected = {current};
         Map<String,String> choices = choices();
         List<String> keys = new ArrayList<>();
         LinearLayout layout = box(false);
         pad(layout, 16, 10);
+        CheckBox mode = new CheckBox(this);
+        mode.setText("规则代理 · 国内及局域网直连");
+        mode.setChecked(dial.ruleMode(app.pkg));
+        add(layout, mode, 0);
         EditText query = input("搜索订阅、节点或策略组");
         add(layout, query, 0);
         ListView list = new ListView(this);
-        layout.addView(list, MATCH_PARENT, dp(320));
+        layout.addView(list, MATCH_PARENT, dp(270));
         ArrayAdapter<String> labels = new ArrayAdapter<>(this,android.R.layout.simple_list_item_single_choice);
         list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         list.setAdapter(labels);
+        list.setOnItemClickListener((v,row,index,id) -> selected[0] = keys.get(index));
         Runnable refresh = () -> {
             String term = query.getText().toString().trim().toLowerCase(Locale.ROOT);
             keys.clear();
@@ -1345,7 +1351,7 @@ public final class MainActivity extends Design implements Dial.Listener {
                     labels.add(e.getValue());
                 }
             labels.notifyDataSetChanged();
-            int index = keys.indexOf(current);
+            int index = keys.indexOf(selected[0]);
             if (index >= 0) list.setItemChecked(index,true);
         };
         query.addTextChangedListener(new TextWatcher() {
@@ -1355,11 +1361,12 @@ public final class MainActivity extends Design implements Dial.Listener {
         });
         refresh.run();
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(app.name + " · 代理线路")
-            .setView(layout).setNegativeButton("取消",null).create();
-        list.setOnItemClickListener((v,row,index,id) -> {
-            dialog.dismiss();
-            if (!keys.get(index).equals(current)) dial.saveApp(app.pkg, true, keys.get(index));
-        });
+            .setView(layout).setNegativeButton("取消",null)
+            .setPositiveButton("保存", (d,w) -> {
+                String wire = selected[0];
+                if (!wire.equals(current) || mode.isChecked() != dial.ruleMode(app.pkg))
+                    dial.saveApp(app.pkg, true, wire, mode.isChecked());
+            }).create();
         dialog.show();
     }
 

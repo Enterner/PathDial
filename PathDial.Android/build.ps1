@@ -57,6 +57,7 @@ Copy-Item "$hev/LICENSE" "$out/assets/licenses/hev.txt"
 foreach ($component in 'hev-task-system','lwip','yaml') {
     Copy-Item "$hev/third-part/$component/LICENSE" "$out/assets/licenses/$component.txt"
 }
+Copy-Item "$PSScriptRoot/../rules/*.mrs","$PSScriptRoot/../rules/*.rule" "$out/assets/"
 Copy-Item "$PSScriptRoot/licenses/*" "$out/assets/licenses/"
 Invoke-BuildTool "$bt/aapt2.exe" @('compile','--dir',"$PSScriptRoot/res",'-o',"$out/resources.zip")
 $linkOptions = if ($Preview) { @('--rename-manifest-package','io.pathdial.preview') } else { @() }

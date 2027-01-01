@@ -56,6 +56,9 @@ public class RouteCheck extends ContextWrapper {
         return server.getLocalPort();
     }
     static void probe(Core c, int port, int expected) throws Exception {
+        probe(c, port, expected, "127.0.0.1", 12345);
+    }
+    static void probe(Core c, int port, int expected, String ip, int destination) throws Exception {
         try (Socket s = new Socket("127.0.0.1",port)) {
             s.setSoTimeout(4500);
             DataInputStream in = new DataInputStream(s.getInputStream());
@@ -65,7 +68,9 @@ public class RouteCheck extends ContextWrapper {
             out.writeByte(1); out.writeByte(8); out.writeBytes("pathdial");
             out.writeByte(c.secret.length()); out.writeBytes(c.secret);
             if (in.readUnsignedShort()!=0x100) throw new IOException("auth failed");
-            out.write(new byte[]{5,1,0,1,127,0,0,1,48,57});
+            out.write(new byte[]{5,1,0,1});
+            out.write(InetAddress.getByName(ip).getAddress());
+            out.writeShort(destination);
             in.readFully(new byte[10]);
             out.writeByte(7);
             int got = in.read();
@@ -119,7 +124,11 @@ public class RouteCheck extends ContextWrapper {
         JSONArray groups=new JSONArray("[{id:'test', members:[{subId:'demo',name:'Alpha'}]}]");
         String alpha=Core.prefixFor("demo")+"Alpha", beta=Core.prefixFor("demo")+"Beta", group=Core.groupWireName("test");
         Set<String> routes=new LinkedHashSet<>(Arrays.asList(beta,group));
-        try (Core c=new Core(ctx,subs,null,"demo",groups,routes)) {
+        String rules = Core.RULE_PREFIX;
+        routes.add(rules);
+        routes.add(rules + beta);
+        routes.add(rules + group);
+        try (Core c=new Core(ctx,subs,null,"demo",groups,routes, name -> new FileInputStream(new File(ctx.root, name)))) {
             if (c.nodes.length()!=2) throw new IOException("subscription");
             Process p=new ProcessBuilder(ctx.root+"/libmihomo.so","-t","-d",c.dir.getPath(),"-f",c.dir+"/config.yaml").inheritIO().start();
             if (p.waitFor()!=0) throw new IOException("config");
@@ -129,7 +138,23 @@ public class RouteCheck extends ContextWrapper {
             if (delay<0) throw new IOException("delay");
             probe(c,c.socks,41);
             probe(c,c.routePorts.get(beta),42);
+            probe(c,c.routePorts.get(rules),41,"8.8.8.8",12345);
+            probe(c,c.routePorts.get(rules + beta),42,"8.8.8.8",12345);
+            try (ServerSocket direct = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+                direct.setSoTimeout(5000);
+                Thread echo = new Thread(() -> {
+                    try (Socket peer = direct.accept()) {
+                        peer.getInputStream().read();
+                        peer.getOutputStream().write(43);
+                    } catch (IOException e) { throw new RuntimeException(e); }
+                });
+                echo.start();
+                probe(c,c.routePorts.get(rules + beta),43,"127.0.0.1",direct.getLocalPort());
+                echo.join();
+            }
             c.select(beta);
+            probe(c,c.routePorts.get(rules),42,"8.8.8.8",12345);
+            probe(c,c.routePorts.get(rules + group),41,"8.8.8.8",12345);
             c.resetGlobal();
             probe(c,c.socks,42);
             probe(c,c.routePorts.get(group),41);

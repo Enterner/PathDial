@@ -32,6 +32,7 @@ internal sealed class Mihomo : IKernel
     private int disposed;
     private record AppRoute(int Port, AppProfile App)
     {
+        internal string Bypass => $"pd_direct_{Port}";
         internal string Selector => $"pd_app_{Port}";
     }
     private Dictionary<string, AppRoute> appRoutes = new(ProcessCatalog.Paths);
@@ -40,6 +41,15 @@ internal sealed class Mihomo : IKernel
     internal int PortFor(AppProfile app) => !app.HasRoute ? Port :
         appRoutes.TryGetValue(app.Path, out var route) ? route.Port :
         throw new PathDialException($"「{app.Name}」的独立代理入口尚未加载。");
+
+    private static Stream RuleData(string name) => typeof(Mihomo).Assembly.GetManifestResourceStream(name)
+        ?? throw new PathDialException($"缺少分流规则 {name}");
+
+    private static readonly Lazy<string> DomesticRule = new(() =>
+    {
+        using var reader = new StreamReader(RuleData("direct.rule"));
+        return reader.ReadToEnd().Trim();
+    });
 
     private static Dictionary<string, AppRoute> ConfigureApps(Settings settings, BuiltConfig built,
         int port, int api, string[] programs, Dictionary<string, AppRoute>? previous = null)
@@ -58,10 +68,26 @@ internal sealed class Mihomo : IKernel
             used.Add(inbound);
             var route = new AppRoute(inbound, app);
             result.Add(app.Path, route);
-            groups.Add(new(groups[0]) { ["name"] = route.Selector });
+            var selector = new Dictionary<string, object>(groups[0]) { ["name"] = route.Selector };
+            if (app.RuleMode)
+            {
+                if (app.RouteNode is null && app.RouteGroupId.Length == 0)
+                {
+                    selector.Remove("use");
+                    selector["proxies"] = new[] { "REJECT", Subscriptions.Group };
+                }
+                groups.Add(new() { ["name"] = route.Bypass, ["type"] = "select",
+                    ["proxies"] = new[] { "REJECT", "DIRECT" } });
+            }
+            groups.Add(selector);
             listeners.Add(new { name = route.Selector, type = "mixed", listen = "127.0.0.1", port = inbound, udp = true });
             foreach (var program in programs)
-                rules.Add($"AND,((IN-PORT,{inbound}),(PROCESS-PATH,{program})),{route.Selector}");
+            {
+                var source = $"(IN-PORT,{inbound}),(PROCESS-PATH,{program})";
+                if (app.RuleMode)
+                    rules.Add($"AND,({source},({DomesticRule.Value})),{route.Bypass}");
+                rules.Add($"AND,({source}),{route.Selector}");
+            }
             rules.Add($"IN-PORT,{inbound},REJECT");
         }
         if (result.Count > 0)
@@ -179,7 +205,7 @@ internal sealed class Mihomo : IKernel
         configuredGroups = built.Groups;
         await WaitForNodesAsync(cancellation);
         if (prior.Count > 0)
-            await CloseChainsAsync(prior.Values.Select(r => r.Selector).ToHashSet(), cancellation);
+            await CloseChainsAsync(prior.Values.SelectMany(r => new[] { r.Selector, r.Bypass }).ToHashSet(), cancellation);
         await SaveFreshCacheAsync(built, work, cache, cancellation);
     }
 
@@ -289,6 +315,24 @@ internal sealed class Mihomo : IKernel
         }
 
         var configuration = MakeBaseConfig(port, programs, Subscriptions.Group, egress);
+        if (settings.ActiveApps.Any(a => a.Selected && a.RuleMode))
+        {
+            var providers = new Dictionary<string, object>();
+            foreach (var name in new[] { "cn-domain", "cn-ip" })
+            {
+                var file = name + ".mrs";
+                var path = Path.Combine(work, file);
+                if (!File.Exists(path))
+                {
+                    using var data = RuleData(file);
+                    using var output = File.Create(path);
+                    data.CopyTo(output);
+                }
+                providers[name] = new { type = "file", behavior = name == "cn-ip" ? "ipcidr" : "domain",
+                    format = "mrs", path = "./" + file };
+            }
+            configuration["rule-providers"] = providers;
+        }
         configuration["external-controller"] = $"127.0.0.1:{api}";
         configuration["secret"] = secret;
         configuration["proxies"] = allProxies;
@@ -651,6 +695,7 @@ internal sealed class Mihomo : IKernel
     {
         if (app.RouteGroupId.Length > 0)
             return GroupStatuses.ContainsKey(app.RouteGroupId) ? "grp_" + app.RouteGroupId : "REJECT";
+        if (app.RouteNode is null) return Subscriptions.Group;
         return AllNodes.FirstOrDefault(n => n.SubscriptionId == app.RouteNode?.SubscriptionId &&
             n.Name == app.RouteNode.NodeName)?.WireName ?? "REJECT";
     }
@@ -669,6 +714,9 @@ internal sealed class Mihomo : IKernel
             foreach (var route in appRoutes.Values)
             {
                 var target = wire == "REJECT" ? "REJECT" : AppTarget(route.App);
+                if (route.App.RuleMode)
+                    await ApiAsync(HttpMethod.Put, "/proxies/" + route.Bypass,
+                        new { name = target == "REJECT" ? "REJECT" : "DIRECT" }, cancellation);
                 await ApiAsync(HttpMethod.Put, "/proxies/" + route.Selector, new { name = target }, cancellation);
             }
             routesReady = wire != "REJECT";
@@ -706,6 +754,7 @@ internal sealed class Mihomo : IKernel
                 {
                     var name = item.ToString();
                     if (apps.TryGetValue(name, out var owner)) app = owner;
+                    if (name == "DIRECT") node = "直连";
                     if (names.TryGetValue(name, out var display)) node = display;
                 }
             result.Add(new(app, host + ":" + Field("destinationPort"), Field("network").ToUpperInvariant(),

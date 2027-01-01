@@ -1,8 +1,12 @@
 # PathDial
 
-[下载 Windows 0.1.4 安装程序](https://github.com/Enterner/PathDial/releases/download/v0.1.4/PathDial-0.1.4-win-x64-setup.exe) · [第三方源码](https://github.com/Enterner/PathDial/releases/download/v0.1.4/PathDial-0.1.4-third-party-sources.zip) · [更新清单和 SHA-256](packages/v0.1.4/update.json)
+[Windows 0.1.7 安装程序](https://github.com/Enterner/PathDial/releases/download/v0.1.7/PathDial-0.1.7-win-x64-setup.exe) · [Android 0.1.7 APK](https://github.com/Enterner/PathDial/releases/download/v0.1.7/PathDial-0.1.7-android.apk) · [第三方源码](https://github.com/Enterner/PathDial/releases/download/v0.1.7/PathDial-0.1.7-third-party-sources.zip) · [SHA-256](packages/v0.1.7/SHA256SUMS.txt)
 
-[Android 0.1.3 APK](https://github.com/Enterner/PathDial/raw/refs/tags/v0.1.3-unified/packages/v0.1.3/PathDial-0.1.3-android.apk) · [Android 校验值](packages/v0.1.3/SHA256SUMS.txt)
+## 0.1.7 按应用选择代理模式
+
+在 Windows 的「代理应用」或 Android 的「应用」里，打开浏览器的「线路」，选择或勾选「规则代理」，再选「跟随全局」、固定节点或策略组并保存。开启应用开关后，匹配国内域名、国内 IP 或局域网的连接直连，其余连接走所选线路。其他应用可以继续使用全局代理。关闭应用开关即可恢复系统直连。
+
+已有设置默认使用全局代理。规则数据随版本离线更新，部分使用境外 CDN 的站点可能仍会经过代理。Android 仍沿用原有的 UDP 443 限制，浏览器可回退到 TCP。
 
 ## Windows 0.1.4
 

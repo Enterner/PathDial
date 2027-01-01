@@ -62,3 +62,11 @@ foreach ($asset in $manifest.sources) {
     [IO.File]::WriteAllLines((Join-Path $licenses $asset.license), [string[]]$contents)
 }
 Copy-Item -LiteralPath $manifestPath -Destination $thirdParty
+
+# Export the exact bundled rule sets as editable text in the source archive.
+foreach ($rule in @{'cn-domain'='domain'; 'cn-ip'='ipcidr'}.GetEnumerator()) {
+    $name = $rule.Key
+    & $cachedKernel convert-ruleset $rule.Value mrs "$PSScriptRoot/../rules/$name.mrs" "$sources/$name.txt"
+    if ($LASTEXITCODE -ne 0 -or !(Get-Item "$sources/$name.txt").Length) { throw "Cannot export $name." }
+}
+Copy-Item "$PSScriptRoot/../PathDial.Android/licenses/MetaRules.txt" -Destination $licenses

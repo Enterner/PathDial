@@ -437,20 +437,33 @@ public final class Dial extends Application {
         return config == null ? "" : config.optString(pkg);
     }
 
+    boolean ruleMode(String pkg) {
+        JSONObject modes = currentPreset().optJSONObject("ruleModes");
+        return modes != null && modes.optBoolean(pkg);
+    }
+
+    private String routeKey(String pkg) {
+        return (ruleMode(pkg) ? Core.RULE_PREFIX : "") + route(pkg);
+    }
+
     Set<String> targets() {
         Set<String> result = new LinkedHashSet<>();
-        for (String pkg : apps()) if (!route(pkg).isEmpty()) result.add(route(pkg));
+        for (String pkg : apps()) if (!routeKey(pkg).isEmpty()) result.add(routeKey(pkg));
         return result;
     }
 
     String effectiveRoute(String pkg) {
-        if (apps().contains(pkg)) return route(pkg);
+        if (apps().contains(pkg)) return routeKey(pkg);
         Set<String> choices = new HashSet<>();
-        for (String owner : owners(pkg)) choices.add(route(owner));
+        for (String owner : owners(pkg)) choices.add(routeKey(owner));
         return choices.size() == 1 ? choices.iterator().next() : "";
     }
 
     void saveApp(String pkg, boolean keep, String wire) {
+        saveApp(pkg, keep, wire, false);
+    }
+
+    void saveApp(String pkg, boolean keep, String wire, boolean rules) {
         job("保存应用", (library().contains(pkg) && keep ? "route:" : "app:") + pkg, () -> {
             Set<String> saved = library();
             Set<String> active = apps();
@@ -466,6 +479,11 @@ public final class Dial extends Application {
                 if (!keep || wire.isEmpty()) routes.remove(pkg);
                 else routes.put(pkg, wire);
                 p.put("routes", routes);
+                JSONObject modes = p.optJSONObject("ruleModes");
+                if (modes == null) modes = new JSONObject();
+                if (keep && rules) modes.put(pkg, true);
+                else modes.remove(pkg);
+                p.put("ruleModes", modes);
             }
             commit(profiles(), current(), next, currentPresetId(), appDepsMap());
             applyLiveRoutesIfNeeded(false);
@@ -717,6 +735,9 @@ public final class Dial extends Application {
                 JSONObject routes = new JSONObject();
                 for (String pkg : library()) if (!route(pkg).isEmpty()) routes.put(pkg, route(pkg));
                 created.put("routes", routes);
+                JSONObject modes = new JSONObject();
+                for (String pkg : library()) if (ruleMode(pkg)) modes.put(pkg, true);
+                created.put("ruleModes", modes);
                 JSONArray srcGroups = groups();
                 JSONArray copiedGroups = new JSONArray();
                 for (int i = 0; i < srcGroups.length(); i++) {

@@ -229,9 +229,9 @@ public sealed class Session(ISessionPlatform platform) : IAsyncDisposable
 
     private static bool SameRoutes(Settings a, Settings b)
     {
-        static IEnumerable<(string, string, StrategyMember?)> Routes(Settings s) =>
+        static IEnumerable<(string, string, StrategyMember?, bool)> Routes(Settings s) =>
             s.ActiveApps.Where(app => app.Selected && app.HasRoute)
-                .Select(app => (app.Path, app.RouteGroupId, app.RouteNode));
+                .Select(app => (app.Path, app.RouteGroupId, app.RouteNode, app.RuleMode));
         return Routes(a).SequenceEqual(Routes(b));
     }
 

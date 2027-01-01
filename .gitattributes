@@ -3,4 +3,5 @@
 *.zip binary
 *.exe binary
 *.pdelta binary
+*.mrs binary
 packages/**/update.json text eol=lf

@@ -1,0 +1,5 @@
+MetaCubeX/meta-rules-dat (GPL-3.0)
+https://github.com/MetaCubeX/meta-rules-dat
+cn-domain.mrs: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs
+cn-ip.mrs: https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs
+See Mihomo-GPL-3.0.txt for the license text.

@@ -1351,7 +1351,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
                 if (HasNodes && !AllAvailableNodes.Any(n => n.SubscriptionId == target.SubscriptionId && n.Name == target.NodeName))
                     route += "（不可用，已阻断该线路）";
             }
-            row.Status = $"{state}  ·  {route}";
+            row.Status = $"{state}  ·  {(row.App.RuleMode ? "规则代理" : "全局代理")}  ·  {route}";
         }
         FilterApps();
         foreach (var command in commands) command.Refresh();

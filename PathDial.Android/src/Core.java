@@ -14,11 +14,15 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class Core implements AutoCloseable {
     static final int LIMIT = 8 * 1024 * 1024;
     static final String GROUP = "PathDial";
+    static final String RULE_PREFIX = "rule:";
+    interface RuleSource { InputStream open(String file) throws IOException; }
+    private RuleSource ruleSource;
     final File dir;
     final int socks, controller;
     final String secret = UUID.randomUUID().toString();
     private Process process;
     final Map<String,Integer> routePorts = new LinkedHashMap<>();
+    private final Set<String> rulePins = new HashSet<>();
     private final Map<String,String> pinned = new LinkedHashMap<>();
     JSONArray nodes;
     private final Map<String, String> prefixToSubId = new LinkedHashMap<>();
@@ -145,6 +149,11 @@ final class Core implements AutoCloseable {
 
     Core(Context app, Map<String, byte[]> subs, Map<String, Set<String>> knownNodes,
          String activeSubId, JSONArray strategyGroups, Set<String> routes) throws Exception {
+        this(app, subs, knownNodes, activeSubId, strategyGroups, routes, file -> app.getAssets().open(file));
+    }
+
+    Core(Context app, Map<String, byte[]> subs, Map<String, Set<String>> knownNodes,
+         String activeSubId, JSONArray strategyGroups, Set<String> routes, RuleSource source) throws Exception {
         InetAddress local = InetAddress.getByName("127.0.0.1");
         try (ServerSocket a = new ServerSocket(0, 1, local);
              ServerSocket b = new ServerSocket(0, 1, local)) {
@@ -153,6 +162,7 @@ final class Core implements AutoCloseable {
         }
         dir = Files.createTempDirectory(app.getCacheDir().toPath(), "dial-").toFile();
         try {
+            ruleSource = source;
             String activeProvider = writeMultiConfig(subs, knownNodes, activeSubId, strategyGroups, routes);
             File conf = new File(dir, "config.yaml");
             startProcess(app, conf);
@@ -208,6 +218,22 @@ final class Core implements AutoCloseable {
             sb.append(c);
         }
         return sb.toString();
+    }
+
+    private String loadRules(JSONObject config) throws Exception {
+        JSONObject providers = new JSONObject();
+        for (String name : new String[]{"cn-domain", "cn-ip"}) {
+            File file = new File(dir, name + ".mrs");
+            if (!file.exists()) {
+                try (InputStream input = ruleSource.open(file.getName())) {
+                    Files.copy(input, file.toPath());
+                }
+            }
+            providers.put(name, new JSONObject().put("type", "file").put("format", "mrs")
+                    .put("behavior", name.equals("cn-ip") ? "ipcidr" : "domain").put("path", "./" + file.getName()));
+        }
+        config.put("rule-providers", providers);
+        return new String(read(ruleSource.open("direct.rule")), UTF_8).trim();
     }
 
     private String writeMultiConfig(Map<String, byte[]> subs, Map<String, Set<String>> knownNodes,
@@ -307,22 +333,27 @@ final class Core implements AutoCloseable {
         rules.remove(rules.length() - 1);
         routePorts.keySet().retainAll(routes);
         pinned.clear();
-        for (String wire : routes) {
-            Integer port = routePorts.get(wire);
+        rulePins.clear();
+        String direct = null;
+        for (String keyName : routes) {
+            boolean ruleMode = keyName.startsWith(RULE_PREFIX);
+            String wire = ruleMode ? keyName.substring(RULE_PREFIX.length()) : keyName;
+            Integer port = routePorts.get(keyName);
             if (port == null) {
                 do {
                     try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
                         port = s.getLocalPort();
                     }
                 } while (port == controller || port == socks || routePorts.containsValue(port));
-                routePorts.put(wire, port);
+                routePorts.put(keyName, port);
             }
             String id = "app_" + port;
             listeners.put(new JSONObject().put("type", "socks").put("name", id)
                     .put("listen", "127.0.0.1").put("port", port).put("udp", true)
                     .put("users", new JSONArray().put(new JSONObject().put("username", "pathdial").put("password", secret))));
             String target = "REJECT";
-            if (wire.startsWith("grp_")) {
+            if (wire.isEmpty()) target = GROUP;
+            else if (wire.startsWith("grp_")) {
                 for (int i = 0; i < mainProxies.length(); i++)
                     if (wire.equals(mainProxies.getString(i))) target = wire;
             } else {
@@ -334,6 +365,18 @@ final class Core implements AutoCloseable {
                     pinned.put(id, wire);
                     target = id;
                 }
+            }
+            if (ruleMode && !target.equals("REJECT")) {
+                if (direct == null) direct = loadRules(config);
+                String bypass = "DIRECT";
+                // A removed pinned node must block local destinations as well.
+                if (pinned.containsKey(id)) {
+                    rulePins.add(id);
+                    bypass = id + "_direct";
+                    allGroups.put(new JSONObject().put("name", bypass).put("type", "select")
+                            .put("proxies", new JSONArray().put("REJECT").put("DIRECT")));
+                }
+                rules.put("AND,((IN-PORT," + port + "),(" + direct + "))," + bypass);
             }
             rules.put("IN-PORT," + port + "," + target);
         }
@@ -354,6 +397,8 @@ final class Core implements AutoCloseable {
             request(path, new JSONObject().put("name", target), 2500);
             if (!target.equals(request(path, null, 2500).optString("now")))
                 throw new Problem("独立线路切换失败");
+            if (rulePins.contains(pin.getKey()))
+                request(path + "_direct", new JSONObject().put("name", target.equals("REJECT") ? "REJECT" : "DIRECT"), 2500);
         }
     }
 
@@ -501,6 +546,7 @@ final class Core implements AutoCloseable {
             String node = "未知节点";
             for (int j = 0; chains != null && j < chains.length(); j++) {
                 String key = chains.optString(j);
+                if ("DIRECT".equals(key)) node = "直连";
                 if (key.startsWith("s_") && labels.containsKey(key)) { node = labels.get(key); break; }
             }
             report.append("\n").append(meta.optString("network").toUpperCase(Locale.ROOT))

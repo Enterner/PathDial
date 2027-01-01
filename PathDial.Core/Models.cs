@@ -127,10 +127,10 @@ public sealed record AppPreset(
 
 public sealed record AppProfile(string Name, string Path, string Directory = "", string Arguments = "",
     string Method = "auto", bool Selected = true, bool MatchFolder = false, bool Chromium = false,
-    string RouteGroupId = "", StrategyMember? RouteNode = null)
+    string RouteGroupId = "", StrategyMember? RouteNode = null, bool RuleMode = false)
 {
     [JsonIgnore]
-    public bool HasRoute => RouteGroupId.Length > 0 || RouteNode is not null;
+    public bool HasRoute => RuleMode || RouteGroupId.Length > 0 || RouteNode is not null;
 }
 public sealed record SubnetRule(string Id, string Name, string Subnet, string Interface,
     string Mode = SubnetRule.Pin, bool Enabled = true)

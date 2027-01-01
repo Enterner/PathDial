@@ -41,6 +41,9 @@ internal static class Editors
     internal static AppProfile? PickAppRoute(Window owner, AppProfile app, ViewModel model)
     {
         var (dialog, panel) = Make(owner, $"{app.Name} · 代理线路", 500);
+        var mode = Select(panel, "代理模式（关闭应用开关即可直连）",
+            [new("all", "全局代理"), new("rule", "规则代理 · 国内及局域网直连")],
+            app.RuleMode ? "rule" : "all");
         var search = Field(panel, "搜索策略组、订阅或节点", "");
         var choices = new List<RouteOption> { new("跟随全局（默认）") };
         choices.AddRange(model.StrategyGroups.Select(g => new RouteOption($"策略组  ·  {g.Name}  ·  {g.ModeLabel}", g.Id)));
@@ -51,6 +54,10 @@ internal static class Editors
             ItemsSource = choices, SelectedItem = current };
         panel.Children.Add(list);
         if (current != null) list.ScrollIntoView(current);
+        list.SelectionChanged += (_, _) =>
+        {
+            if (list.SelectedItem is RouteOption choice) current = choice;
+        };
         search.TextChanged += (_, _) =>
         {
             var term = search.Text.Trim();
@@ -60,7 +67,7 @@ internal static class Editors
         list.MouseDoubleClick += (_, _) => { if (list.SelectedItem != null) dialog.DialogResult = true; };
         AddButtons(dialog, panel, () => list.SelectedItem != null);
         return dialog.ShowDialog() == true && list.SelectedItem is RouteOption selected
-            ? app with { RouteGroupId = selected.GroupId, RouteNode = selected.Node } : null;
+            ? app with { RouteGroupId = selected.GroupId, RouteNode = selected.Node, RuleMode = (string?)mode.SelectedValue == "rule" } : null;
     }
 
     internal static AppProfile? EditApp(Window owner, AppProfile app)

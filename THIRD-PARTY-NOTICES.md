@@ -1,5 +1,9 @@
 # 第三方声明
 
+## 国内分流数据
+
+Windows 与 Android 使用 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 的 [国内域名](https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs) 和 [国内 IP](https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs) 离线规则。两份文件仅重命名，项目许可证为 [GPL-3.0](https://github.com/MetaCubeX/meta-rules-dat/blob/master/LICENSE)。构建时从仓库 rules 目录加载。
+
 新版 Windows 主包将许可与声明放在 `Documentation.zip`。下表中的源码路径位于独立的 `PathDial-版本号-third-party-sources.zip`，请在 [GitHub 下载目录](https://github.com/Enterner/PathDial/releases) 中选择与程序相同的版本。早期整合包中的路径位于主 ZIP。
 
 ## PathDial 运行时

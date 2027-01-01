@@ -262,6 +262,11 @@ public sealed class MihomoTests
             await kernel.SelectAsync("Beta", true, token);
             using var policyConnection = await Connect(kernel.PortFor(grouped), a);
             var snapshot = await kernel.ConnectionsAsync(token);
+            for (var i = 0; i < 20 && !snapshot.Any(c => c.Application == "group" && c.Node == "Alpha"); i++)
+            {
+                await Task.Delay(50, token);
+                snapshot = await kernel.ConnectionsAsync(token);
+            }
             Assert.Contains(snapshot, c => c.Application == "fixed" && c.Node == "Beta" && c.Destination.EndsWith(":12345", StringComparison.Ordinal));
             Assert.Contains(snapshot, c => c.Application == "group" && c.Node == "Alpha");
             await peers[0].GetStream().WriteAsync("alive"u8.ToArray(), token);
@@ -273,6 +278,54 @@ public sealed class MihomoTests
             await kernel.SelectAsync("Alpha", true, token);
             Assert.Equal(port, kernel.PortFor(pinned));
             using var after = await Connect(port, b);
+            var browser = pinned with { RuleMode = true, RouteNode = null };
+            await kernel.ReloadAsync(settings.WithActivePreset(p => p with { Apps = [browser] }), token);
+            await kernel.SelectAsync("Alpha", true, token);
+            using var ruleValidator = System.Diagnostics.Process.Start(validation)!;
+            var ruleReport = await ruleValidator.StandardOutput.ReadToEndAsync(token);
+            await ruleValidator.WaitForExitAsync(token);
+            Assert.True(ruleValidator.ExitCode == 0, ruleReport);
+            if (mode == EngineMode.Launch)
+            {
+                using var local = new TcpListener(IPAddress.Loopback, 0);
+                local.Start();
+                async Task Request(string destination, TcpListener expected)
+                {
+                    using var client = new TcpClient();
+                    await client.ConnectAsync(IPAddress.Loopback, kernel.PortFor(browser), token);
+                    var request = $"CONNECT {destination} HTTP/1.1\r\nHost: {destination}\r\n\r\n";
+                    await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes(request), token);
+                    while (true)
+                    {
+                        using var peer = await expected.AcceptTcpClientAsync(token);
+                        if (expected == local) return;
+                        using var proxy = new StreamReader(peer.GetStream());
+                        var header = await proxy.ReadLineAsync(token);
+                        if (header?.StartsWith("CONNECT cp.cloudflare.com") == true) continue;
+                        Assert.StartsWith($"CONNECT {destination}", header);
+                        return;
+                    }
+                }
+                await Request(local.LocalEndpoint.ToString()!, local);
+                await Request("8.8.8.8:12345", a);
+                await kernel.SelectAsync("Beta", true, token);
+                await Request("8.8.8.8:12345", b);
+                var missing = browser with { RouteNode = new(sub, "removed") };
+                await kernel.ReloadAsync(settings.WithActivePreset(p => p with { Apps = [missing] }), token);
+                await kernel.SelectAsync("Beta", true, token);
+                using var denied = new TcpClient();
+                await denied.ConnectAsync(IPAddress.Loopback, kernel.PortFor(missing), token);
+                var req = $"CONNECT {local.LocalEndpoint} HTTP/1.1\r\nHost: {local.LocalEndpoint}\r\n\r\n";
+                await denied.GetStream().WriteAsync(Encoding.ASCII.GetBytes(req), token);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(2500);
+                try
+                {
+                    while (await denied.GetStream().ReadAsync(new byte[128], deadline.Token) > 0) { }
+                }
+                catch (IOException) { /* Mihomo may reset rejected tunnels. */ }
+                Assert.False(local.Pending());
+            }
             var changed = pinned with { RouteNode = new(sub, "Alpha") };
             await kernel.ReloadAsync(settings.WithActivePreset(p => p with { Apps = [changed] }), token);
             await kernel.SelectAsync("Beta", true, token);
