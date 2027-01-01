@@ -1248,7 +1248,7 @@ public final class Dial extends Application {
         if (!updateStatus.isEmpty()) return updateStatus;
         AppUpdate.Release release = availableUpdate;
         if (release != null) return "当前版本 " + appVersion() + " · 发现新版 " + release.version;
-        return "当前版本 " + appVersion() + " · GitHub Releases";
+        return "当前版本 " + appVersion();
     }
 
     void checkUpdateIfDue() {
@@ -1261,8 +1261,8 @@ public final class Dial extends Application {
     void checkUpdate(boolean manual) {
         if (checkingUpdate || downloadingUpdate) return;
         checkingUpdate = true;
-        if (manual) updateStatus = "正在检查 GitHub Releases…";
-        changed(false);
+        if (manual) updateStatus = "正在检查更新…";
+        changed(true);
         updateWorker.execute(() -> {
             try {
                 lastUpdateCheckAt = SystemClock.elapsedRealtime();
@@ -1276,15 +1276,15 @@ public final class Dial extends Application {
                     availableUpdate = null;
                     if (manual) {
                         updateStatus = latest == null
-                                ? "GitHub 暂无 Android 正式包"
-                                : "当前已是最新版本 " + current;
+                                ? "暂无 Android 正式版"
+                                : "已是最新版本 " + current;
                     }
                 }
             } catch (Exception e) {
-                if (manual) updateStatus = "无法检查 GitHub Releases，请检查网络后重试";
+                if (manual) updateStatus = "检查失败，请检查网络后重试";
             } finally {
                 checkingUpdate = false;
-                changed(false);
+                changed(true);
             }
         });
     }
@@ -1293,39 +1293,38 @@ public final class Dial extends Application {
         AppUpdate.Release target = availableUpdate;
         if (target == null || checkingUpdate || downloadingUpdate) return;
         downloadingUpdate = true;
-        updateStatus = "正在准备下载 " + target.version + "…";
-        changed(false);
+        updateStatus = "正在下载 " + target.version + "…";
+        changed(true);
         updateWorker.execute(() -> {
             try {
                 File apk = AppUpdate.downloadVerified(this, target, message -> {
                     updateStatus = message;
                     changed(true);
                 });
-                updateStatus = "正在校验并准备安装 " + target.version + "…";
+                updateStatus = "正在准备安装 " + target.version + "…";
                 changed(true);
                 AppUpdate.install(this, apk);
-                updateStatus = "请在系统弹窗中确认更新到 " + target.version;
-                changed(false);
+                updateStatus = "请在系统弹窗中确认更新";
+                changed(true);
             } catch (Exception e) {
                 downloadingUpdate = false;
                 String msg = e.getMessage();
                 updateStatus = "更新未完成：" + (msg == null || msg.isEmpty() ? e.getClass().getSimpleName() : msg);
-                changed(false);
+                changed(true);
             }
         });
     }
 
     void onInstallPrompted() {
         downloadingUpdate = false;
-        AppUpdate.Release target = availableUpdate;
-        if (target != null) updateStatus = "请在系统弹窗中确认更新到 " + target.version;
-        changed(false);
+        if (availableUpdate != null) updateStatus = "请在系统弹窗中确认更新";
+        changed(true);
     }
 
     void onInstallResult(boolean ok, String message) {
         downloadingUpdate = false;
         if (ok) availableUpdate = null;
         updateStatus = message;
-        changed(false);
+        changed(true);
     }
 }

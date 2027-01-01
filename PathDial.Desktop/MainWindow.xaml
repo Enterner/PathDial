@@ -48,10 +48,12 @@
             </Style>
           </TextBlock.Style>
         </TextBlock>
-        <ui:Button Grid.Column="3" Tag="{Binding}" Click="OnFavorite" Content="{Binding Star}"
+        <ui:Button Grid.Column="3" Tag="{Binding}" Click="OnFavorite"
             ToolTip="切换收藏" AutomationProperties.Name="{Binding Name, StringFormat='切换收藏 {0}'}"
-            VerticalAlignment="Center" Padding="5,1" FontSize="18" Foreground="{StaticResource Mint}"
-            IsEnabled="{Binding DataContext.CanManageSubscriptions, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            VerticalAlignment="Center" Padding="6,4" Foreground="{StaticResource Mint}"
+            IsEnabled="{Binding DataContext.CanManageSubscriptions, RelativeSource={RelativeSource AncestorType=Window}}">
+          <ui:SymbolIcon Symbol="Star24" Filled="{Binding Favorite}" FontSize="17"/>
+        </ui:Button>
         <ui:Button Grid.Column="4" Tag="{Binding}" Click="OnTestNode" MinHeight="28" Padding="9,3" FontSize="12"
             VerticalAlignment="Center" IsEnabled="{Binding DataContext.CanManageSubscriptions, RelativeSource={RelativeSource AncestorType=Window}}"
             ToolTip="测试此节点延迟" AutomationProperties.Name="{Binding Name, StringFormat='测速 {0}'}">
@@ -341,8 +343,13 @@
                 <StackPanel>
                   <StackPanel Orientation="Horizontal">
                     <ui:SymbolIcon Symbol="Link24" Foreground="{StaticResource Sky}" FontSize="18" Margin="0,0,8,0"/>
-                    <ui:Button Content="活跃连接 ›" Click="OnConnections" FontSize="13" Padding="5,1" MinHeight="22"
-                        IsEnabled="{Binding IsActive}" ToolTip="查看当前连接和分应用流量"/>
+                    <ui:Button Click="OnConnections" FontSize="13" Padding="6,1" MinHeight="22"
+                        IsEnabled="{Binding IsActive}" ToolTip="查看当前连接和分应用流量">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="活跃连接" VerticalAlignment="Center"/>
+                        <ui:SymbolIcon Symbol="ChevronRight24" FontSize="12" Margin="3,1,0,0" VerticalAlignment="Center"/>
+                      </StackPanel>
+                    </ui:Button>
                   </StackPanel>
                   <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,9,0,0">
                     <TextBlock Text="{Binding ConnectionCount}" FontSize="22" FontWeight="SemiBold"/>
@@ -392,7 +399,9 @@
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
                         Visibility="{Binding IsSavingGroup, Converter={StaticResource VisibleWhenTrue}}"/>
-                    <TextBlock Text="＋ 新建策略组" VerticalAlignment="Center"/>
+                    <ui:SymbolIcon Symbol="Add24" FontSize="15" Margin="0,0,6,0"
+                        Visibility="{Binding IsSavingGroup, Converter={StaticResource CollapsedWhenTrue}}"/>
+                    <TextBlock Text="新建策略组" VerticalAlignment="Center"/>
                   </StackPanel>
                 </ui:Button>
                 <ui:Button DockPanel.Dock="Right"
@@ -585,7 +594,7 @@
               </ScrollViewer>
               <StackPanel Style="{StaticResource EmptyList}" DataContext="{Binding ElementName=AppsList}">
                 <ui:SymbolIcon Symbol="Apps24" FontSize="36" Foreground="{StaticResource Muted}" Margin="0,0,0,14"/>
-                <TextBlock Text="暂无应用，请添加应用或调整筛选条件" Style="{StaticResource Caption}"/>
+                <TextBlock Text="暂无应用" Style="{StaticResource Caption}"/>
               </StackPanel>
             </Grid>
           </Border>
@@ -669,7 +678,7 @@
                   </ui:Button>
                   <TextBlock Text="订阅" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                 </DockPanel>
-                <TextBlock Text="尚未添加订阅，支持远程 URL、本地 YAML、节点列表与 Base64。" Style="{StaticResource Caption}"
+                <TextBlock Text="暂无订阅" Style="{StaticResource Caption}"
                     Margin="0,8,0,0" Visibility="{Binding HasNoSubscriptions, Converter={StaticResource VisibleWhenTrue}}"/>
                 <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                   <TextBlock Text="当前远程订阅自动刷新" VerticalAlignment="Center" Margin="0,0,12,0"/>
@@ -759,7 +768,7 @@
                 <CheckBox Content="出口恢复后自动恢复代理" IsChecked="{Binding AutoRecover}" Margin="0,4,0,0"/>
                 <CheckBox Content="通过托盘提示出口断线" IsChecked="{Binding NotifyDrop}" Margin="0,4,0,0"/>
                 <CheckBox Content="关闭窗口时保留在托盘" IsChecked="{Binding MinimizeToTray}" Margin="0,4,0,0"/>
-                <CheckBox Content="开机自动启动（登录后恢复上次代理状态）" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding CanToggleAutoStart}" Margin="0,4,0,0"/>
+                <CheckBox Content="开机自动启动" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding CanToggleAutoStart}" Margin="0,4,0,0"/>
                 <StackPanel Visibility="{Binding AutoStartElsewhere, Converter={StaticResource VisibleWhenTrue}}">
                   <TextBlock Text="自启任务指向另一个 PathDial 程序。" Style="{StaticResource Caption}" Margin="0,4,0,6"/>
                   <ui:Button Content="改用当前版本自启" HorizontalAlignment="Left" IsEnabled="{Binding CanToggleAutoStart}"

@@ -143,7 +143,12 @@ internal static class Editors
 
         var members = new List<StrategyMember>(existing?.Members ?? []);
         var header = new DockPanel { Margin = new(0, 12, 0, 6) };
-        var addBtn = new Button { Content = "＋ 添加节点", Appearance = Wpf.Ui.Controls.ControlAppearance.Primary };
+        var addBtn = new Button
+        {
+            Content = "添加节点",
+            Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.Add24),
+            Appearance = Wpf.Ui.Controls.ControlAppearance.Primary
+        };
         DockPanel.SetDock(addBtn, Dock.Right);
         header.Children.Add(addBtn);
         header.Children.Add(new TextBlock
@@ -172,7 +177,7 @@ internal static class Editors
             {
                 membersHost.Children.Add(new TextBlock
                 {
-                    Text = "尚未添加节点，请点击右上角「＋ 添加节点」跨订阅挑选。",
+                    Text = "暂无候选节点",
                     Foreground = (Brush)owner.FindResource("Muted"),
                     Margin = new(8, 18, 8, 8),
                     HorizontalAlignment = HorizontalAlignment.Center
@@ -211,9 +216,23 @@ internal static class Editors
                 row.Children.Add(info);
 
                 var ops = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                var up = new Button { Content = "↑", Padding = new(8, 3, 8, 3), Margin = new(0, 0, 4, 0), IsEnabled = idx > 0 };
+                var up = new Button
+                {
+                    Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.ArrowUp24),
+                    Padding = new(7, 4, 7, 4),
+                    Margin = new(0, 0, 4, 0),
+                    ToolTip = "上移",
+                    IsEnabled = idx > 0
+                };
                 up.Click += (_, _) => { (members[idx - 1], members[idx]) = (members[idx], members[idx - 1]); RenderMembers(); };
-                var down = new Button { Content = "↓", Padding = new(8, 3, 8, 3), Margin = new(0, 0, 4, 0), IsEnabled = idx < members.Count - 1 };
+                var down = new Button
+                {
+                    Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.ArrowDown24),
+                    Padding = new(7, 4, 7, 4),
+                    Margin = new(0, 0, 4, 0),
+                    ToolTip = "下移",
+                    IsEnabled = idx < members.Count - 1
+                };
                 down.Click += (_, _) => { (members[idx + 1], members[idx]) = (members[idx], members[idx + 1]); RenderMembers(); };
                 var del = new Button { Content = "移除", Padding = new(8, 3, 8, 3) };
                 del.Click += (_, _) => { members.RemoveAt(idx); RenderMembers(); };
@@ -453,7 +472,8 @@ internal static class Editors
         };
         var createBtn = new Button
         {
-            Content = "＋ 新建预设",
+            Content = "新建预设",
+            Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.Add24),
             Appearance = Wpf.Ui.Controls.ControlAppearance.Primary,
             Margin = new(0, 0, 8, 0)
         };
