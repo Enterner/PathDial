@@ -16,7 +16,11 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Authenticator;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.PasswordAuthentication;
+import java.net.Proxy;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Locale;
@@ -29,6 +33,35 @@ final class AppUpdate {
     private static final String APK_CACHE_NAME = "update-download.apk";
     private static final int CONNECT_TIMEOUT_MS = 15000;
     private static final int READ_TIMEOUT_MS = 25000;
+
+    static final class ProxyConfig {
+        final int socksPort;
+        final String user;
+        final String password;
+        ProxyConfig(int socksPort, String user, String password) {
+            this.socksPort = socksPort;
+            this.user = user;
+            this.password = password;
+        }
+    }
+
+    private static volatile ProxyConfig activeProxyAuth;
+
+    private static void ensureAuthenticator(ProxyConfig proxy) {
+        if (proxy == null) return;
+        activeProxyAuth = proxy;
+        Authenticator.setDefault(new Authenticator() {
+            @Override protected PasswordAuthentication getPasswordAuthentication() {
+                ProxyConfig cfg = activeProxyAuth;
+                if (cfg != null && getRequestorType() == RequestorType.PROXY
+                        && "127.0.0.1".equals(getRequestingHost())
+                        && getRequestingPort() == cfg.socksPort) {
+                    return new PasswordAuthentication(cfg.user, cfg.password.toCharArray());
+                }
+                return null;
+            }
+        });
+    }
 
     interface Progress {
         void onStatus(String message);
@@ -122,7 +155,22 @@ final class AppUpdate {
     }
 
     static Release latestRelease() throws Exception {
-        HttpURLConnection conn = open(REPOSITORY + "/releases", "application/vnd.github+json");
+        return latestRelease(null);
+    }
+
+    static Release latestRelease(ProxyConfig proxy) throws Exception {
+        if (proxy != null) {
+            try {
+                return fetchLatestRelease(proxy);
+            } catch (IOException ignored) {
+                // Fall back to direct connection if local proxy is unavailable.
+            }
+        }
+        return fetchLatestRelease(null);
+    }
+
+    private static Release fetchLatestRelease(ProxyConfig proxy) throws Exception {
+        HttpURLConnection conn = open(REPOSITORY + "/releases", "application/vnd.github+json", proxy);
         try {
             int code = conn.getResponseCode();
             if (code != 200) throw new IOException("GitHub 返回状态码 " + code);
@@ -154,20 +202,36 @@ final class AppUpdate {
     }
 
     static File downloadVerified(Context context, Release release, Progress progress) throws Exception {
+        return downloadVerified(context, release, progress, null);
+    }
+
+    static File downloadVerified(Context context, Release release, Progress progress, ProxyConfig proxy) throws Exception {
         File target = cachedApk(context);
         if (target.isFile() && matchesSha256(target, release.sha256)) return target;
         File part = new File(context.getCacheDir(), APK_CACHE_NAME + ".part");
         if (part.exists()) part.delete();
-        try {
-            downloadFile(release, part, false, progress);
-            if (!matchesSha256(part, release.sha256)) throw new IOException("安装包校验不匹配");
-        } catch (IOException primaryError) {
+        boolean verified = false;
+        if (proxy != null) {
+            try {
+                downloadFile(release, part, false, progress, proxy);
+                verified = matchesSha256(part, release.sha256);
+            } catch (IOException ignored) {
+                if (part.exists()) part.delete();
+            }
+        }
+        if (!verified) {
             if (part.exists()) part.delete();
-            progress.onProgress("下载中断，正在尝试同版本仓库镜像…", -1L, -1L);
-            downloadFile(release, part, true, progress);
-            if (!matchesSha256(part, release.sha256)) {
-                part.delete();
-                throw new IOException("更新文件校验失败，已取消更新");
+            try {
+                downloadFile(release, part, false, progress, null);
+                if (!matchesSha256(part, release.sha256)) throw new IOException("安装包校验不匹配");
+            } catch (IOException primaryError) {
+                if (part.exists()) part.delete();
+                progress.onProgress("下载中断，正在尝试同版本仓库镜像…", -1L, -1L);
+                downloadFile(release, part, true, progress, proxy);
+                if (!matchesSha256(part, release.sha256)) {
+                    part.delete();
+                    throw new IOException("更新文件校验失败，已取消更新");
+                }
             }
         }
         if (target.exists() && !target.delete()) throw new IOException("无法清理旧的安装包缓存");
@@ -175,12 +239,12 @@ final class AppUpdate {
         return target;
     }
 
-    private static void downloadFile(Release release, File dest, boolean mirror, Progress progress) throws IOException {
+    private static void downloadFile(Release release, File dest, boolean mirror, Progress progress, ProxyConfig proxy) throws IOException {
         String url = mirror
                 ? PACKAGES + "/v" + release.version + "/" + release.name + "?ref=main"
                 : REPOSITORY + "/releases/assets/" + release.assetId;
         String accept = mirror ? "application/vnd.github.raw+json" : "application/octet-stream";
-        HttpURLConnection conn = open(url, accept);
+        HttpURLConnection conn = open(url, accept, proxy);
         try {
             int code = conn.getResponseCode();
             if (code != 200) throw new IOException("下载失败（HTTP " + code + "）");
@@ -297,8 +361,15 @@ final class AppUpdate {
         }
     }
 
-    private static HttpURLConnection open(String url, String accept) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+    private static HttpURLConnection open(String url, String accept, ProxyConfig proxy) throws IOException {
+        HttpURLConnection conn;
+        if (proxy != null && proxy.socksPort > 0) {
+            ensureAuthenticator(proxy);
+            Proxy socks = new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", proxy.socksPort));
+            conn = (HttpURLConnection) new URL(url).openConnection(socks);
+        } else {
+            conn = (HttpURLConnection) new URL(url).openConnection(Proxy.NO_PROXY);
+        }
         conn.setInstanceFollowRedirects(true);
         conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
         conn.setReadTimeout(READ_TIMEOUT_MS);

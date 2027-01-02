@@ -52,7 +52,13 @@ public static class ProcessCatalog
                 throw new PathDialException("请从代理列表中移除 PathDial、Mihomo 或接管引擎。");
             if (!File.Exists(full) && !(packages && ProxiFyreEngine.PackagePrefix(full) is not null))
                 throw new PathDialException($"找不到应用「{app.Name}」的主程序。");
-            result.Add(app with { Path = full });
+            var extras = app.ExtraPaths
+                .Where(p => Path.IsPathFullyQualified(p) && p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                .Select(Path.GetFullPath)
+                .Where(p => !Paths.Equals(p, full) && !forbidden.Contains(p) && File.Exists(p))
+                .Distinct(Paths)
+                .ToArray();
+            result.Add(app with { Path = full, ExtraPaths = extras });
         }
         return result.DistinctBy(app => app.Path, Paths).ToArray();
     }
@@ -91,7 +97,7 @@ internal sealed class AppTrees
     internal IReadOnlyList<(RunningProcess Process, string Root)> Scan(AppProfile[] apps,
         Func<string, string?> prefix, Func<RunningProcess, bool> excluded)
     {
-        var paths = apps.Select(app => (app.Path, Prefix: prefix(app.Path))).ToArray();
+        var paths = apps.Select(app => (app.Path, Prefix: prefix(app.Path), Extras: app.ExtraPaths)).ToArray();
         var roots = paths.Select(entry => entry.Path).ToHashSet(ProcessCatalog.Paths);
         var processes = ProcessCatalog.Snapshot().Where(process => !excluded(process)).ToArray();
         var parents = processes.ToLookup(process => process.Parent);
@@ -100,6 +106,7 @@ internal sealed class AppTrees
         {
             var identity = (process.Id, process.Started);
             var root = paths.FirstOrDefault(entry => ProcessCatalog.Paths.Equals(entry.Path, process.Path) ||
+                entry.Extras.Any(extra => ProcessCatalog.Paths.Equals(extra, process.Path)) ||
                 entry.Prefix is not null && process.Path.StartsWith(entry.Prefix, StringComparison.OrdinalIgnoreCase)).Path;
             if (root is null && known.TryGetValue(identity, out var previous) && roots.Contains(previous))
                 root = previous;

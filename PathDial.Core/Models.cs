@@ -127,8 +127,10 @@ public sealed record AppPreset(
 
 public sealed record AppProfile(string Name, string Path, string Directory = "", string Arguments = "",
     string Method = "auto", bool Selected = true, bool MatchFolder = false, bool Chromium = false,
-    string RouteGroupId = "", StrategyMember? RouteNode = null, bool RuleMode = false)
+    string RouteGroupId = "", StrategyMember? RouteNode = null, bool RuleMode = false,
+    IReadOnlyList<string>? ExtraPaths = null)
 {
+    public IReadOnlyList<string> ExtraPaths { get; init; } = ExtraPaths ?? [];
     [JsonIgnore]
     public bool HasRoute => RuleMode || RouteGroupId.Length > 0 || RouteNode is not null;
 }
@@ -287,6 +289,7 @@ public interface IKernel : IAsyncDisposable
     IReadOnlyDictionary<string, GroupStatus> GroupStatuses => new Dictionary<string, GroupStatus>();
     bool SupportsHotReload => false;
     bool Alive { get; }
+    string? ProxyUrl => null;
     Task SelectAsync(string node, bool resetConnections, CancellationToken cancellation);
     Task<IReadOnlyList<ActiveConnection>> ConnectionsAsync(CancellationToken cancellation) =>
         Task.FromResult<IReadOnlyList<ActiveConnection>>([]);

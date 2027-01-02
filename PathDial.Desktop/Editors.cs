@@ -72,21 +72,287 @@ internal static class Editors
 
     internal static AppProfile? EditApp(Window owner, AppProfile app)
     {
-        var (dialog, panel) = Make(owner, "编辑代理应用", 520);
+        var (dialog, panel) = Make(owner, "编辑代理应用", 540);
         var name = Field(panel, "显示名称", app.Name);
-        var path = Field(panel, "EXE 完整路径", app.Path);
-        var directory = Field(panel, "工作目录", app.Directory);
-        var arguments = Field(panel, "启动参数", app.Arguments);
-        var methods = new[] { new Choice("auto", "自动检测"), new Choice("chromium", "浏览器参数"), new Choice("env", "代理环境变量") };
-        var method = Select(panel, "启动方式", methods, app.Method);
-        var folder = new CheckBox { Content = "ProxiFyre 接管应用专用目录", IsChecked = app.MatchFolder, Margin = new(0, 12, 0, 0) };
+        var path = Field(panel, "主程序 EXE 路径", app.Path);
+        var folder = new CheckBox { Content = "接管主程序所在目录", IsChecked = app.MatchFolder, Margin = new(0, 12, 0, 0) };
         panel.Children.Add(folder);
+
+        var extras = new List<string>(app.ExtraPaths);
+        var header = new DockPanel { Margin = new(0, 14, 0, 6) };
+        var browseExtra = new Button
+        {
+            Content = "浏览 EXE",
+            Padding = new(10, 4, 10, 4),
+            MinHeight = 30
+        };
+        var searchExtra = new Button
+        {
+            Content = "搜索关联 EXE",
+            Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.Search24),
+            Appearance = Wpf.Ui.Controls.ControlAppearance.Primary,
+            Padding = new(10, 4, 10, 4),
+            MinHeight = 30,
+            Margin = new(0, 0, 6, 0)
+        };
+        DockPanel.SetDock(browseExtra, Dock.Right);
+        DockPanel.SetDock(searchExtra, Dock.Right);
+        header.Children.Add(browseExtra);
+        header.Children.Add(searchExtra);
+        header.Children.Add(new TextBlock
+        {
+            Text = "关联程序（共用开关与线路）",
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)owner.FindResource("Muted")
+        });
+        panel.Children.Add(header);
+
+        var extrasHost = new StackPanel();
+        var extrasScroll = new ScrollViewer
+        {
+            MaxHeight = 170,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Background = (Brush)owner.FindResource("Field"),
+            Padding = new(6),
+            Content = extrasHost
+        };
+        panel.Children.Add(extrasScroll);
+
+        void RenderExtras()
+        {
+            extrasHost.Children.Clear();
+            if (extras.Count == 0)
+            {
+                extrasHost.Children.Add(new TextBlock
+                {
+                    Text = "未添加关联程序（可搜索同目录/运行中的 EXE 或手动浏览添加）",
+                    Foreground = (Brush)owner.FindResource("Muted"),
+                    FontSize = 12,
+                    Margin = new(6, 10, 6, 10),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                return;
+            }
+            for (var i = 0; i < extras.Count; i++)
+            {
+                var idx = i;
+                var itemPath = extras[i];
+                var row = new Grid { Margin = new(4, 3, 4, 3) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) };
+                info.Children.Add(new TextBlock { Text = Path.GetFileName(itemPath), FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+                info.Children.Add(new TextBlock { Text = itemPath, FontSize = 11, Foreground = (Brush)owner.FindResource("Muted"), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = itemPath });
+                Grid.SetColumn(info, 0);
+                row.Children.Add(info);
+
+                var removeBtn = new Button { Content = "移除", Padding = new(8, 3, 8, 3), MinHeight = 28 };
+                removeBtn.Click += (_, _) => { extras.RemoveAt(idx); RenderExtras(); };
+                Grid.SetColumn(removeBtn, 1);
+                row.Children.Add(removeBtn);
+
+                extrasHost.Children.Add(new Border
+                {
+                    BorderBrush = (Brush)owner.FindResource("Stroke"),
+                    BorderThickness = new(0, 0, 0, 1),
+                    Padding = new(2, 4, 2, 5),
+                    Child = row
+                });
+            }
+        }
+
+        searchExtra.Click += (_, _) =>
+        {
+            var picked = SearchCompanionExes(dialog, path.Text.Trim(), extras);
+            if (picked is null) return;
+            foreach (var file in picked)
+            {
+                if (string.Equals(file, path.Text.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                if (!extras.Any(e => string.Equals(e, file, StringComparison.OrdinalIgnoreCase)))
+                    extras.Add(file);
+            }
+            RenderExtras();
+        };
+
+        browseExtra.Click += (_, _) =>
+        {
+            var picker = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "选择关联 EXE（可多选）",
+                Filter = "可执行程序|*.exe",
+                CheckFileExists = true,
+                Multiselect = true
+            };
+            if (Directory.Exists(Path.GetDirectoryName(path.Text)))
+                picker.InitialDirectory = Path.GetDirectoryName(path.Text);
+            if (picker.ShowDialog(dialog) != true) return;
+            foreach (var file in picker.FileNames)
+            {
+                if (string.Equals(file, path.Text.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                if (!extras.Any(e => string.Equals(e, file, StringComparison.OrdinalIgnoreCase)))
+                    extras.Add(file);
+            }
+            RenderExtras();
+        };
+
+        RenderExtras();
         AddButtons(dialog, panel, () => !string.IsNullOrWhiteSpace(name.Text) && !string.IsNullOrWhiteSpace(path.Text));
         return dialog.ShowDialog() == true ? app with
         {
-            Name = name.Text.Trim(), Path = path.Text.Trim(), Directory = directory.Text.Trim(),
-            Arguments = arguments.Text, Method = (string?)method.SelectedValue ?? "auto", MatchFolder = folder.IsChecked == true
+            Name = name.Text.Trim(),
+            Path = path.Text.Trim(),
+            MatchFolder = folder.IsChecked == true,
+            ExtraPaths = extras.ToArray()
         } : null;
+    }
+
+    private static List<string>? SearchCompanionExes(Window owner, string mainPath, IReadOnlyList<string> existing)
+    {
+        var (dialog, panel) = Make(owner, "搜索关联 EXE", 580);
+        var search = Field(panel, "按名称或路径搜索（已自动扫描软件安装目录及运行中进程）", "");
+
+        var candidates = DiscoverCompanionExes(mainPath);
+        var chosen = new HashSet<string>(existing, StringComparer.OrdinalIgnoreCase);
+        var currentFiltered = Array.Empty<string>();
+
+        var toolbar = new DockPanel { Margin = new(0, 10, 0, 0) };
+        var toggleAllBtn = new Button { Content = "全选当前", Padding = new(10, 4, 10, 4), MinHeight = 30 };
+        var countText = new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)owner.FindResource("Muted"),
+            FontSize = 12
+        };
+        DockPanel.SetDock(toggleAllBtn, Dock.Right);
+        toolbar.Children.Add(toggleAllBtn);
+        toolbar.Children.Add(countText);
+        panel.Children.Add(toolbar);
+
+        var listPanel = new StackPanel();
+        var scroll = new ScrollViewer
+        {
+            Height = 290,
+            Margin = new(0, 8, 0, 0),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Background = (Brush)owner.FindResource("Field"),
+            Padding = new(6),
+            Content = listPanel
+        };
+        panel.Children.Add(scroll);
+
+        bool AllSelected() => currentFiltered.Length > 0 && currentFiltered.All(f => chosen.Contains(f));
+        void UpdateCount()
+        {
+            countText.Text = $"已选 {chosen.Count} 个 · 匹配 {currentFiltered.Length} / {candidates.Count} 个";
+            toggleAllBtn.Content = AllSelected() ? "取消全选" : "全选当前";
+            toggleAllBtn.IsEnabled = currentFiltered.Length > 0;
+        }
+
+        void RenderList()
+        {
+            listPanel.Children.Clear();
+            var term = search.Text.Trim();
+            currentFiltered = candidates.Where(p =>
+                term.Length == 0 ||
+                Path.GetFileName(p).Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                p.Contains(term, StringComparison.OrdinalIgnoreCase)).Take(200).ToArray();
+            UpdateCount();
+            if (currentFiltered.Length == 0)
+            {
+                listPanel.Children.Add(new TextBlock
+                {
+                    Text = "没有匹配的 EXE，可使用「浏览 EXE」手动选择。",
+                    Foreground = (Brush)owner.FindResource("Muted"),
+                    Margin = new(8, 16, 8, 8)
+                });
+                return;
+            }
+            foreach (var file in currentFiltered)
+            {
+                var cb = new CheckBox
+                {
+                    Content = $"{Path.GetFileName(file)}  ·  {file}",
+                    ToolTip = file,
+                    IsChecked = chosen.Contains(file),
+                    Margin = new(4, 5, 4, 5)
+                };
+                cb.Checked += (_, _) => { chosen.Add(file); UpdateCount(); };
+                cb.Unchecked += (_, _) => { chosen.Remove(file); UpdateCount(); };
+                listPanel.Children.Add(cb);
+            }
+        }
+
+        toggleAllBtn.Click += (_, _) =>
+        {
+            if (AllSelected()) foreach (var f in currentFiltered) chosen.Remove(f);
+            else foreach (var f in currentFiltered) chosen.Add(f);
+            RenderList();
+        };
+        search.TextChanged += (_, _) => RenderList();
+        RenderList();
+
+        AddButtons(dialog, panel, () => true);
+        return dialog.ShowDialog() == true ? chosen.ToList() : null;
+    }
+
+    private static List<string> DiscoverCompanionExes(string mainPath)
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var self = Environment.ProcessPath ?? "";
+        string? scanRoot = null;
+        if (Path.IsPathFullyQualified(mainPath))
+        {
+            var dir = Path.GetDirectoryName(mainPath);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                scanRoot = dir;
+                var parent = Directory.GetParent(dir);
+                var folderName = Path.GetFileName(dir);
+                var genericSubdir = folderName.Equals("bin", StringComparison.OrdinalIgnoreCase)
+                    || folderName.Equals("cmd", StringComparison.OrdinalIgnoreCase)
+                    || folderName.Equals("app", StringComparison.OrdinalIgnoreCase)
+                    || folderName.Equals("scripts", StringComparison.OrdinalIgnoreCase);
+                var blockedParents = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "Program Files", "Program Files (x86)", "Windows", "Users", "Local", "Roaming", "Programs", "Desktop", "Downloads", "Documents"
+                };
+                if (genericSubdir && parent is not null && parent.Parent is not null && !blockedParents.Contains(parent.Name))
+                    scanRoot = parent.FullName;
+            }
+        }
+        if (scanRoot is not null)
+        {
+            var queue = new Queue<(string Dir, int Depth)>();
+            queue.Enqueue((scanRoot, 0));
+            while (queue.Count > 0 && found.Count < 400)
+            {
+                var (dir, depth) = queue.Dequeue();
+                try
+                {
+                    foreach (var file in Directory.EnumerateFiles(dir, "*.exe"))
+                    {
+                        if (!string.Equals(file, mainPath, StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(file, self, StringComparison.OrdinalIgnoreCase))
+                            found.Add(file);
+                        if (found.Count >= 400) break;
+                    }
+                    if (depth < 4)
+                    {
+                        foreach (var sub in Directory.EnumerateDirectories(dir))
+                            queue.Enqueue((sub, depth + 1));
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        foreach (var running in ProcessCatalog.Apps())
+        {
+            if (!string.Equals(running.Path, mainPath, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(running.Path, self, StringComparison.OrdinalIgnoreCase))
+                found.Add(running.Path);
+        }
+        return found.OrderBy(p => Path.GetFileName(p), StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     internal static SubnetRule? EditRule(Window owner, SubnetRule? existing, IReadOnlyList<Choice> adapters)
@@ -322,18 +588,15 @@ internal static class Editors
         var chosen = new HashSet<StrategyMember>(existing);
         var currentFiltered = Array.Empty<Node>();
         var toolbar = new DockPanel { Margin = new(0, 10, 0, 0) };
-        var clearAllBtn = new Button { Content = "取消全选", Padding = new(10, 4, 10, 4), MinHeight = 30 };
-        var selectAllBtn = new Button { Content = "全选当前", Padding = new(10, 4, 10, 4), MinHeight = 30, Margin = new(0, 0, 6, 0) };
+        var toggleAllBtn = new Button { Content = "全选当前", Padding = new(10, 4, 10, 4), MinHeight = 30 };
         var countText = new TextBlock
         {
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.FindResource("Muted"),
             FontSize = 12
         };
-        DockPanel.SetDock(clearAllBtn, Dock.Right);
-        DockPanel.SetDock(selectAllBtn, Dock.Right);
-        toolbar.Children.Add(clearAllBtn);
-        toolbar.Children.Add(selectAllBtn);
+        DockPanel.SetDock(toggleAllBtn, Dock.Right);
+        toolbar.Children.Add(toggleAllBtn);
         toolbar.Children.Add(countText);
         panel.Children.Add(toolbar);
 
@@ -349,7 +612,14 @@ internal static class Editors
         };
         panel.Children.Add(scroll);
 
-        void UpdateCount() => countText.Text = $"已选 {chosen.Count} 个 · 当前显示 {currentFiltered.Length} 个";
+        bool AllSelected() => currentFiltered.Length > 0 &&
+            currentFiltered.All(n => chosen.Contains(new(n.SubscriptionId, n.Name)));
+        void UpdateCount()
+        {
+            countText.Text = $"已选 {chosen.Count} 个 · 当前显示 {currentFiltered.Length} 个";
+            toggleAllBtn.Content = AllSelected() ? "取消全选" : "全选当前";
+            toggleAllBtn.IsEnabled = currentFiltered.Length > 0;
+        }
 
         void RenderList()
         {
@@ -386,14 +656,10 @@ internal static class Editors
             }
         }
 
-        selectAllBtn.Click += (_, _) =>
+        toggleAllBtn.Click += (_, _) =>
         {
-            foreach (var node in currentFiltered) chosen.Add(new(node.SubscriptionId, node.Name));
-            RenderList();
-        };
-        clearAllBtn.Click += (_, _) =>
-        {
-            foreach (var node in currentFiltered) chosen.Remove(new(node.SubscriptionId, node.Name));
+            if (AllSelected()) foreach (var node in currentFiltered) chosen.Remove(new(node.SubscriptionId, node.Name));
+            else foreach (var node in currentFiltered) chosen.Add(new(node.SubscriptionId, node.Name));
             RenderList();
         };
 

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -63,16 +64,45 @@ public static class WindowsUpdate
         }
     }
 
-    private static async Task<Release?> LatestReleaseAsync(CancellationToken token)
+    private static HttpClient? CreateProxyClient(string? proxyUrl)
     {
+        if (string.IsNullOrWhiteSpace(proxyUrl) || !Uri.TryCreate(proxyUrl, UriKind.Absolute, out var uri)) return null;
+        var baseUri = new UriBuilder(uri) { UserName = "", Password = "" }.Uri;
+        var proxy = new WebProxy(baseUri);
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            var sep = uri.UserInfo.IndexOf(':');
+            proxy.Credentials = sep >= 0
+                ? new NetworkCredential(Uri.UnescapeDataString(uri.UserInfo[..sep]), Uri.UnescapeDataString(uri.UserInfo[(sep + 1)..]))
+                : new NetworkCredential(Uri.UnescapeDataString(uri.UserInfo), "");
+        }
+        var client = new HttpClient(new SocketsHttpHandler { Proxy = proxy, UseProxy = true }) { Timeout = TimeSpan.FromMinutes(5) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("PathDial-Windows/1.0");
+        return client;
+    }
+
+    private static async Task<Release?> LatestReleaseAsync(CancellationToken token, string? proxyUrl = null)
+    {
+        using var proxied = CreateProxyClient(proxyUrl);
+        if (proxied is not null)
+        {
+            try
+            {
+                using var t = CancellationTokenSource.CreateLinkedTokenSource(token);
+                t.CancelAfter(TimeSpan.FromSeconds(25));
+                var r = await proxied.GetFromJsonAsync<JsonElement>($"{Repository}/releases", t.Token);
+                return StableWindows(r).MaxBy(item => item.Version);
+            }
+            catch (Exception e) when (Retryable(e, token)) { }
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
         var response = await Client.GetFromJsonAsync<JsonElement>($"{Repository}/releases", timeout.Token);
         return StableWindows(response).MaxBy(r => r.Version);
     }
 
-    public static async Task<Version?> LatestAsync(CancellationToken token) =>
-        (await LatestReleaseAsync(token))?.Version;
+    public static async Task<Version?> LatestAsync(CancellationToken token, string? proxyUrl = null) =>
+        (await LatestReleaseAsync(token, proxyUrl))?.Version;
 
     internal static Manifest ReadManifest(Stream input, Release release)
     {
@@ -108,18 +138,18 @@ public static class WindowsUpdate
             p.Name == file && string.Equals(p.Sha256, a.Hash, StringComparison.OrdinalIgnoreCase)));
     }
 
-    public static Task<PreparedUpdate?> PrepareAsync(string current, IProgress<string> status, CancellationToken token) =>
-        PrepareAsync(current, new Progress<UpdateProgress>(p => status.Report(p.Status)), token);
+    public static Task<PreparedUpdate?> PrepareAsync(string current, IProgress<string> status, CancellationToken token, string? proxyUrl = null) =>
+        PrepareAsync(current, new Progress<UpdateProgress>(p => status.Report(p.Status)), token, proxyUrl);
 
-    public static async Task<PreparedUpdate?> PrepareAsync(string current, IProgress<UpdateProgress> status, CancellationToken token)
+    public static async Task<PreparedUpdate?> PrepareAsync(string current, IProgress<UpdateProgress> status, CancellationToken token, string? proxyUrl = null)
     {
         var version = VersionOf(current) ?? throw new PathDialException("请从 Windows 安装版使用更新功能。");
         status.Report(new("正在检查 GitHub 上的 Windows 版本…"));
-        var release = await LatestReleaseAsync(token);
+        var release = await LatestReleaseAsync(token, proxyUrl);
         if (release == null || release.Version <= version) return null;
         status.Report(new("正在获取更新清单…"));
         using var json = TemporaryFile();
-        await DownloadVerifiedAsync(release.Manifest, release.Version, json, status, token, trackProgress: false);
+        await DownloadVerifiedAsync(release.Manifest, release.Version, json, status, token, trackProgress: false, proxyUrl);
         var manifest = ReadManifest(json, release);
         try
         {
@@ -127,7 +157,7 @@ public static class WindowsUpdate
             {
                 status.Report(new($"正在下载 Windows {release.Version} 增量更新…", asset.Size > 0 ? 0.0 : null));
                 using var data = TemporaryFile();
-                await DownloadVerifiedAsync(asset, release.Version, data, status, token, trackProgress: true);
+                await DownloadVerifiedAsync(asset, release.Version, data, status, token, trackProgress: true, proxyUrl);
                 status.Report(new("正在复用本地数据块并校验新版程序…"));
                 return PreparedUpdate.FromDelta(current, data, release.Version, token, manifest);
             }
@@ -139,7 +169,7 @@ public static class WindowsUpdate
 
         status.Report(new($"正在下载 Windows {release.Version} 安装程序，下载期间代理保持运行…", release.Installer.Size > 0 ? 0.0 : null));
         using var setup = TemporaryFile();
-        await DownloadVerifiedAsync(release.Installer, release.Version, setup, status, token, trackProgress: true);
+        await DownloadVerifiedAsync(release.Installer, release.Version, setup, status, token, trackProgress: true, proxyUrl);
         status.Report(new("正在从安装程序提取并校验文件…"));
         return await PreparedUpdate.FromInstallerAsync(current, setup, manifest, token);
     }
@@ -151,11 +181,22 @@ public static class WindowsUpdate
         FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
 
     private static async Task DownloadVerifiedAsync(Asset asset, Version version, FileStream temp,
-        IProgress<UpdateProgress> status, CancellationToken token, bool trackProgress)
+        IProgress<UpdateProgress> status, CancellationToken token, bool trackProgress, string? proxyUrl = null)
     {
+        using var proxied = CreateProxyClient(proxyUrl);
+        if (proxied is not null)
+        {
+            try
+            {
+                await DownloadAsync(proxied, asset, version, temp, status, false, token, trackProgress);
+                if (await MatchesAsync(temp, asset.Hash, token)) return;
+            }
+            catch (Exception e) when (Retryable(e, token)) { }
+            temp.SetLength(0);
+        }
         try
         {
-            await DownloadAsync(asset, version, temp, status, false, token, trackProgress);
+            await DownloadAsync(Client, asset, version, temp, status, false, token, trackProgress);
             if (!await MatchesAsync(temp, asset.Hash, token)) throw new InvalidDataException();
             return;
         }
@@ -163,7 +204,7 @@ public static class WindowsUpdate
         {
             status.Report(new("下载中断，正在尝试同版本仓库镜像…"));
             temp.SetLength(0);
-            await DownloadAsync(asset, version, temp, status, true, token, trackProgress);
+            await DownloadAsync(proxied ?? Client, asset, version, temp, status, true, token, trackProgress);
         }
         if (!await MatchesAsync(temp, asset.Hash, token)) throw new PathDialException("更新文件校验失败，已取消更新。");
     }
@@ -175,7 +216,7 @@ public static class WindowsUpdate
         return $"{bytes / 1048576.0:0.0} MB";
     }
 
-    private static async Task DownloadAsync(Asset asset, Version v, FileStream temp, IProgress<UpdateProgress> status,
+    private static async Task DownloadAsync(HttpClient http, Asset asset, Version v, FileStream temp, IProgress<UpdateProgress> status,
         bool mirror, CancellationToken token, bool trackProgress)
     {
         var url = mirror ? $"{Packages}/v{v}/{asset.Name}?ref=main"
@@ -185,7 +226,7 @@ public static class WindowsUpdate
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         var stall = TimeSpan.FromSeconds(25);
         timeout.CancelAfter(stall);
-        using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
         if (asset.Name != "update.json" && response.Content.Headers.ContentType?.MediaType == "application/json")
             throw new HttpRequestException("GitHub 未返回更新文件。");

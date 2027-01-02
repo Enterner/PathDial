@@ -23,6 +23,7 @@ public sealed class Session(ISessionPlatform platform) : IAsyncDisposable
     public EngineStatus EngineStatus { get; private set; } = new(new Dictionary<string, int>());
     public Traffic Traffic { get; private set; } = new();
     public bool Busy => gate.CurrentCount == 0;
+    public string? ActiveProxyUrl => State == SessionState.Connected && kernel?.Alive == true ? kernel.ProxyUrl : null;
 
     private string CurrentWireTarget()
     {

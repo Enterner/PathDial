@@ -71,6 +71,7 @@ internal sealed class ProxiFyreEngine : ITakeover
         }
         var ports = current.ToDictionary(a => a.Path, core.PortFor, ProcessCatalog.Paths);
         var next = current.Select(a => new Rule(EntryFor(a), ports[a.Path]))
+            .Concat(current.SelectMany(a => a.ExtraPaths.Select(p => new Rule(p, ports[a.Path]))))
             .Concat(helpers.OrderBy(h => h.Key, ProcessCatalog.Paths).Select(h => new Rule(h.Key, ports[h.Value])))
             .DistinctBy(r => r.Path, ProcessCatalog.Paths).ToArray();
         foreach (var app in current)

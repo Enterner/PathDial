@@ -401,6 +401,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     }
     public bool HasNodes => nodes.Length > 0 || strategyGroups.Length > 0;
     public bool IsActive => demo ? demoConnected : session.State is SessionState.Connected or SessionState.Blocked;
+    internal string? ActiveProxyUrl => demo ? null : session.ActiveProxyUrl;
     public bool IsBlocked => session.State == SessionState.Blocked;
     public bool CanConfigure => !closing && !busy && !IsActive;
     public bool CanManageSubscriptions => !closing && !busy;
@@ -1367,8 +1368,19 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         Changed(nameof(NodeLabel)); Changed(nameof(CurrentDelay));
     }
 
+    private string? publishedProxy;
+    private void SyncProxyLink()
+    {
+        if (demo) return;
+        var current = session.ActiveProxyUrl;
+        if (string.Equals(publishedProxy, current, StringComparison.Ordinal)) return;
+        publishedProxy = current;
+        ProxyLink.Publish(current);
+    }
+
     private void RefreshState(bool poll = false)
     {
+        SyncProxyLink();
         SyncStrategyGroupRows();
         RebuildDropdownItems();
         foreach (var property in new[] { nameof(CanConfigure), nameof(CanManageSubscriptions), nameof(CanEditApps), nameof(AppHint),
@@ -1403,7 +1415,8 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
                 if (HasNodes && !AllAvailableNodes.Any(n => n.SubscriptionId == target.SubscriptionId && n.Name == target.NodeName))
                     route += "（不可用，已阻断该线路）";
             }
-            row.Status = $"{state}  ·  {(row.App.RuleMode ? "规则代理" : "全局代理")}  ·  {route}";
+            var extraText = row.App.ExtraPaths.Count > 0 ? $"  ·  含 {row.App.ExtraPaths.Count} 个关联程序" : "";
+            row.Status = $"{state}{extraText}  ·  {(row.App.RuleMode ? "规则代理" : "全局代理")}  ·  {route}";
         }
         FilterApps();
         foreach (var command in commands) command.Refresh();
@@ -1427,6 +1440,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         scheduler.Dispose();
         if (pending is not null) await pending;
         if (tickTask is not null) await tickTask;
+        if (!demo) ProxyLink.Publish(null);
         try { await session.DisposeAsync(); }
         finally { await subnets.DisposeAsync(); lifetime.Dispose(); }
     }

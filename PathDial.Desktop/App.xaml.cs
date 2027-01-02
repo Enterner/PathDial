@@ -13,6 +13,18 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.Length >= 1 && string.Equals(e.Args[0], "--proxy", StringComparison.OrdinalIgnoreCase))
+        {
+            var url = ProxyLink.Read();
+            if (url is not null) { Console.WriteLine(url); Shutdown(0); }
+            else Shutdown(1);
+            return;
+        }
+        if (e.Args.Length >= 1 && string.Equals(e.Args[0], "--run", StringComparison.OrdinalIgnoreCase))
+        {
+            Shutdown(ProxyLink.RunWithProxy(e.Args[1..]));
+            return;
+        }
         if (e.Args.Length >= 2 && string.Equals(e.Args[0], "--snapshot", StringComparison.OrdinalIgnoreCase))
         {
             try { SnapshotPreview.Run(e.Args[1]); Shutdown(0); }

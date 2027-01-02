@@ -19,6 +19,7 @@ internal sealed class Mihomo : IKernel
     private readonly HttpClient client;
     private readonly HttpClient probeClient;
     private readonly int apiPort;
+    private readonly int sharedPort;
     private readonly string secret;
     private readonly string[] programs;
     private readonly Egress? egress;
@@ -52,14 +53,19 @@ internal sealed class Mihomo : IKernel
     });
 
     private static Dictionary<string, AppRoute> ConfigureApps(Settings settings, BuiltConfig built,
-        int port, int api, string[] programs, Dictionary<string, AppRoute>? previous = null)
+        int port, int api, int sharedPort, string[] programs, Dictionary<string, AppRoute>? previous = null)
     {
         var result = new Dictionary<string, AppRoute>(ProcessCatalog.Paths);
         var config = built.Config;
         var groups = ((Dictionary<string, object>[])config["proxy-groups"]).ToList();
         var rules = new List<string>();
         var listeners = new List<object>();
-        var used = new HashSet<int> { port, api };
+        var used = new HashSet<int> { port, api, sharedPort };
+        if (sharedPort > 0)
+        {
+            listeners.Add(new { name = "pd_shared", type = "mixed", listen = "127.0.0.1", port = sharedPort, udp = true });
+            rules.Add($"IN-PORT,{sharedPort},{Subscriptions.Group}");
+        }
         foreach (var app in settings.ActiveApps.Where(a => a.Selected && a.HasRoute))
         {
             int inbound;
@@ -90,7 +96,7 @@ internal sealed class Mihomo : IKernel
             }
             rules.Add($"IN-PORT,{inbound},REJECT");
         }
-        if (result.Count > 0)
+        if (listeners.Count > 0)
         {
             config["listeners"] = listeners;
             config["proxy-groups"] = groups.ToArray();
@@ -110,8 +116,10 @@ internal sealed class Mihomo : IKernel
     internal string ConfigPath => Path.Combine(work, "config.yaml");
     internal string User { get; }
     internal string Password { get; }
+    public string? ProxyUrl => sharedPort <= 0 ? null :
+        User.Length > 0 ? $"http://{User}:{Password}@127.0.0.1:{sharedPort}" : $"http://127.0.0.1:{sharedPort}";
 
-    private Mihomo(string work, Process process, WindowsJob job, int port, int api, string secret, string user,
+    private Mihomo(string work, Process process, WindowsJob job, int port, int api, int sharedPort, string secret, string user,
         string password, string[] programs, Egress? egress, SubscriptionCache? cache, Uri probeTarget)
     {
         this.work = work;
@@ -119,6 +127,7 @@ internal sealed class Mihomo : IKernel
         this.job = job;
         Port = port;
         apiPort = api;
+        this.sharedPort = sharedPort;
         this.secret = secret;
         User = user;
         Password = password;
@@ -151,6 +160,8 @@ internal sealed class Mihomo : IKernel
         try
         {
             var (port, api) = Ports();
+            var sharedPort = Ports().Item1;
+            while (sharedPort == port || sharedPort == api) sharedPort = Ports().Item1;
             var secret = RandomNumberGenerator.GetHexString(64);
             var user = settings.Mode == EngineMode.ProxiFyre ? "pathdial" : "";
             var password = user.Length == 0 ? "" : RandomNumberGenerator.GetHexString(32);
@@ -162,9 +173,9 @@ internal sealed class Mihomo : IKernel
             var built = await BuildConfigAsync(settings, work, port, api, secret, user, password,
                 programs.ToArray(), egress, cache, targetProbe, refresh, cancellation);
 
-            var routes = ConfigureApps(settings, built, port, api, programs.ToArray());
+            var routes = ConfigureApps(settings, built, port, api, sharedPort, programs.ToArray());
             var (process, job) = Launch(settings.Mihomo, work, built.Config);
-            instance = new Mihomo(work, process, job, port, api, secret, user, password,
+            instance = new Mihomo(work, process, job, port, api, sharedPort, secret, user, password,
                 programs.ToArray(), egress, cache, targetProbe)
             {
                 activeSubId = built.ActiveSubId,
@@ -191,7 +202,7 @@ internal sealed class Mihomo : IKernel
         var targetProbe = new Uri(settings.ProbeUrl);
         var built = await BuildConfigAsync(settings, work, Port, apiPort, secret, User, Password,
             programs, egress, cache, targetProbe, refresh, cancellation);
-        var routes = ConfigureApps(settings, built, Port, apiPort, programs, appRoutes);
+        var routes = ConfigureApps(settings, built, Port, apiPort, sharedPort, programs, appRoutes);
         var configPath = WriteConfig(work, built.Config);
         await ApiAsync(HttpMethod.Put, "/configs?force=true", new { path = configPath }, cancellation);
         // A connection keeps its old outbound even after a selector is replaced.

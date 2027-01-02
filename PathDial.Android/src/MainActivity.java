@@ -1221,17 +1221,11 @@ public final class MainActivity extends Design implements Dial.Listener {
         LinearLayout selectBar = box(true);
         TextView selectedCountView = label("已选 " + selectedKeys.size() + " 个", 12, SUB, false);
         flex(selectBar, selectedCountView);
-        TextView selectAllBtn = action("全选", false, null);
-        selectAllBtn.setTextSize(12);
-        selectAllBtn.setMinHeight(dp(32));
-        pad(selectAllBtn, 10, 5);
-        TextView clearAllBtn = action("清空", false, null);
-        clearAllBtn.setTextSize(12);
-        clearAllBtn.setMinHeight(dp(32));
-        pad(clearAllBtn, 10, 5);
-        selectBar.addView(selectAllBtn);
-        gap(selectBar, 6);
-        selectBar.addView(clearAllBtn);
+        TextView toggleAllBtn = action("全选", false, null);
+        toggleAllBtn.setTextSize(12);
+        toggleAllBtn.setMinHeight(dp(32));
+        pad(toggleAllBtn, 10, 5);
+        selectBar.addView(toggleAllBtn);
         add(body, selectBar, 8);
 
         ListView listScroll = new ListView(this);
@@ -1239,7 +1233,15 @@ public final class MainActivity extends Design implements Dial.Listener {
         listScroll.setVerticalScrollBarEnabled(false);
         listScroll.setSelector(new ColorDrawable(0));
         List<String[]> matches = new ArrayList<>();
-        Runnable updateCount = () -> selectedCountView.setText("已选 " + selectedKeys.size() + " 个 · 当前 " + matches.size() + " 个");
+        Runnable updateCount = () -> {
+            selectedCountView.setText("已选 " + selectedKeys.size() + " 个 · 当前 " + matches.size() + " 个");
+            boolean allSelected = !matches.isEmpty();
+            for (String[] item : matches) {
+                if (!selectedKeys.contains(item[0])) { allSelected = false; break; }
+            }
+            toggleAllBtn.setText(allSelected ? "取消全选" : "全选");
+            toggleAllBtn.setEnabled(!matches.isEmpty());
+        };
         BaseAdapter adapter = new BaseAdapter() {
             public int getCount() { return Math.max(1, matches.size()); }
             public String[] getItem(int i) { return matches.isEmpty() ? null : matches.get(i); }
@@ -1279,13 +1281,16 @@ public final class MainActivity extends Design implements Dial.Listener {
             }
         };
         listScroll.setAdapter(adapter);
-        click(selectAllBtn, () -> {
-            for (String[] item : matches) selectedKeys.add(item[0]);
-            updateCount.run();
-            adapter.notifyDataSetChanged();
-        });
-        click(clearAllBtn, () -> {
-            for (String[] item : matches) selectedKeys.remove(item[0]);
+        click(toggleAllBtn, () -> {
+            boolean allSelected = !matches.isEmpty();
+            for (String[] item : matches) {
+                if (!selectedKeys.contains(item[0])) { allSelected = false; break; }
+            }
+            if (allSelected) {
+                for (String[] item : matches) selectedKeys.remove(item[0]);
+            } else {
+                for (String[] item : matches) selectedKeys.add(item[0]);
+            }
             updateCount.run();
             adapter.notifyDataSetChanged();
         });

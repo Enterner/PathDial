@@ -1317,6 +1317,14 @@ public final class Dial extends Application {
         checkUpdate(false);
     }
 
+    private AppUpdate.ProxyConfig activeUpdateProxy() {
+        Core active = core;
+        if (connected() && active != null && active.alive() && active.socks > 0) {
+            return new AppUpdate.ProxyConfig(active.socks, "pathdial", active.secret);
+        }
+        return null;
+    }
+
     void checkUpdate(boolean manual) {
         if (checkingUpdate || downloadingUpdate) return;
         checkingUpdate = true;
@@ -1325,7 +1333,7 @@ public final class Dial extends Application {
         updateWorker.execute(() -> {
             try {
                 lastUpdateCheckAt = SystemClock.elapsedRealtime();
-                AppUpdate.Release latest = AppUpdate.latestRelease();
+                AppUpdate.Release latest = AppUpdate.latestRelease(activeUpdateProxy());
                 String current = appVersion();
                 int[] currentParts = AppUpdate.parseVersion(current);
                 if (latest != null && currentParts != null && AppUpdate.compareVersions(latest.parts, currentParts) > 0) {
@@ -1370,7 +1378,7 @@ public final class Dial extends Application {
                                 : -1;
                         changed(true);
                     }
-                });
+                }, activeUpdateProxy());
                 updatePercent = -1;
                 updateStatus = "正在准备安装 " + target.version + "…";
                 changed(true);

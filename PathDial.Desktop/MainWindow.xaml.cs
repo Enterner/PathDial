@@ -215,7 +215,7 @@ public partial class MainWindow : FluentWindow
         if (manual) UpdateStatus.Text = "正在检查 GitHub Releases…";
         try
         {
-            var latest = await WindowsUpdate.LatestAsync(updateLifetime.Token);
+            var latest = await WindowsUpdate.LatestAsync(updateLifetime.Token, model.ActiveProxyUrl);
             if (deliberateExit || UpdateButtons.Visibility != Visibility.Visible) return;
             var current = WindowsUpdate.VersionOf(Environment.ProcessPath);
             if (latest != null && latest > current)
@@ -277,8 +277,9 @@ public partial class MainWindow : FluentWindow
         try
         {
             var current = Environment.ProcessPath!;
+            var proxyUrl = model.ActiveProxyUrl;
             UpdateStatus.Text = "正在准备更新…";
-            using var update = await Task.Run(() => WindowsUpdate.PrepareAsync(current, progress, token), token);
+            using var update = await Task.Run(() => WindowsUpdate.PrepareAsync(current, progress, token, proxyUrl), token);
             if (deliberateExit) return;
             if (update == null)
             {
