@@ -19,14 +19,14 @@ abstract class Design extends Activity {
     static boolean LIGHT_THEME = false;
 
     static void applyPalette(int theme) {
-        if (theme == 1) { // Obsidian (Linear / Raycast)
-            BG = 0xff0a0c10; PANEL = 0xff13161c; INSET = 0xff1b1f29;
-            TEXT = 0xfff8fafc; SUB = 0xff8b94a5; MINT = 0xff10b981; ON_MINT = 0xff07120e;
-            PRIMARY_BG = 0xfff8fafc; PRIMARY_TEXT = 0xff0a0c10;
-            LINE = 0xff232833; ACTIVE = 0xff131c1a; ACTIVE_LINE = 0xff1e3a32;
-            WARN = 0xfff59e0b; FAINT = 0xff2e3442; UP_COLOR = 0xff60a5fa;
-            NAV_BG = 0xff11141a; RIPPLE = 0x26ffffff; GOLD = 0xfffbbf24;
-            LINK_INK = 0xff60a5fa; LINK_BG = 0xff132238; LINK_LINE = 0xff284673;
+        if (theme == 1) { // Pure Black Sapphire Dark
+            BG = 0xff050608; PANEL = 0xff191a1f; INSET = 0xff24262d;
+            TEXT = 0xfff3f4f8; SUB = 0xff8e93a0; MINT = 0xff0a84ff; ON_MINT = 0xffffffff;
+            PRIMARY_BG = 0xff0a84ff; PRIMARY_TEXT = 0xffffffff;
+            LINE = 0xff2c2e36; ACTIVE = 0xff152538; ACTIVE_LINE = 0xff294a70;
+            WARN = 0xffff9f0a; FAINT = 0xff32353f; UP_COLOR = 0xff7b8cff;
+            NAV_BG = 0xff141519; RIPPLE = 0x26ffffff; GOLD = 0xffffd60a;
+            LINK_INK = 0xff7b8cff; LINK_BG = 0xff152336; LINK_LINE = 0xff294366;
             LIGHT_THEME = false;
         } else if (theme == 2) { // Crisp Light (Apple / Swiss)
             BG = 0xfff4f6f9; PANEL = 0xffffffff; INSET = 0xffeef2f6;
@@ -122,12 +122,15 @@ abstract class Design extends Activity {
 
     LinearLayout heroCard(boolean active) {
         LinearLayout view = box(false);
+        boolean macDark = !LIGHT_THEME && MINT == 0xff0a84ff;
         GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 LIGHT_THEME
                         ? new int[]{0xffffffff, 0xfff6faff, 0xffedf4ff}
-                        : new int[]{0xff1c2128, 0xff162120, 0xff142823});
+                        : macDark
+                                ? new int[]{0xff1c1e24, 0xff171d28, 0xff132238}
+                                : new int[]{0xff1c2128, 0xff162120, 0xff142823});
         bg.setCornerRadius(dp(22));
-        bg.setStroke(dp(1), active ? ACTIVE_LINE : (LIGHT_THEME ? 0xffdbe7fb : 0xff243530));
+        bg.setStroke(dp(1), active ? ACTIVE_LINE : (LIGHT_THEME ? 0xffdbe7fb : macDark ? 0xff29405e : 0xff243530));
         view.setBackground(bg);
         if (LIGHT_THEME) view.setElevation(dp(2f));
         pad(view, 18, 16);

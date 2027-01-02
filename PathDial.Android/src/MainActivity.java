@@ -677,7 +677,7 @@ public final class MainActivity extends Design implements Dial.Listener {
 
         add(body, label("外观主题", 12, SUB, false), 2);
         LinearLayout themeRow = box(true);
-        String[] themeNames = {"石墨翡翠", "曜石暗夜", "清透浅色"};
+        String[] themeNames = {"石墨翡翠", "深灰暗夜", "清透浅色"};
         int currentTheme = dial.themeIndex();
         final AlertDialog[] holder = new AlertDialog[1];
         for (int i = 0; i < themeNames.length; i++) {

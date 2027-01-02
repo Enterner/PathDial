@@ -859,7 +859,7 @@
                       </Style>
                     </Button.Style>
                   </Button>
-                  <Button Tag="obsidian" Click="OnSelectTheme" Margin="5,0" Cursor="Hand" Height="40" AutomationProperties.Name="曜石暗夜主题">
+                  <Button Tag="obsidian" Click="OnSelectTheme" Margin="5,0" Cursor="Hand" Height="40" AutomationProperties.Name="深灰暗夜主题">
                     <Button.Style>
                       <Style TargetType="Button">
                         <Setter Property="Background" Value="{DynamicResource Field}"/>
@@ -870,8 +870,8 @@
                             <ControlTemplate TargetType="Button">
                               <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1.5" CornerRadius="10">
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                  <Ellipse Width="10" Height="10" Fill="#F8FAFC" Stroke="#64748B" StrokeThickness="1" Margin="0,0,8,0"/>
-                                  <TextBlock Text="曜石暗夜" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                  <Ellipse Width="10" Height="10" Fill="#0A84FF" Margin="0,0,8,0"/>
+                                  <TextBlock Text="深灰暗夜" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </StackPanel>
                               </Border>
                             </ControlTemplate>

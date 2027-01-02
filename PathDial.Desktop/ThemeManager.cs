@@ -36,13 +36,13 @@ internal static class ThemeManager
         var p = key switch
         {
             Obsidian => new Palette(
-                Canvas: "#0A0C10", Rail: "#0E1016", Panel: "#13161C", Stroke: "#232833",
-                Field: "#1B1F29", Hover: "#202532", Selected: "#11241F",
-                Ink: "#F8FAFC", Muted: "#8B94A5", Mint: "#10B981", Sky: "#60A5FA", Warn: "#F59E0B",
-                PrimaryBg: "#F8FAFC", PrimaryInk: "#0A0C10",
-                HeroStart: "#13161C", HeroMid: "#111B21", HeroEnd: "#0F2420", HeroBorder: "#1F5C49", HeroSub: "#94A3B8",
-                SparkFillTop: "#4010B981", SparkFillBot: "#0010B981",
-                MintSoft: "#2210B981", SkySoft: "#2260A5FA"),
+                Canvas: "#050608", Rail: "#17181C", Panel: "#1C1D22", Stroke: "#2C2E36",
+                Field: "#24262D", Hover: "#2C2F38", Selected: "#152538",
+                Ink: "#F3F4F8", Muted: "#8E93A0", Mint: "#0A84FF", Sky: "#7B8CFF", Warn: "#FF9F0A",
+                PrimaryBg: "#0A84FF", PrimaryInk: "#FFFFFF",
+                HeroStart: "#1C1E24", HeroMid: "#171D28", HeroEnd: "#132238", HeroBorder: "#29405E", HeroSub: "#949AA8",
+                SparkFillTop: "#380A84FF", SparkFillBot: "#000A84FF",
+                MintSoft: "#220A84FF", SkySoft: "#227B8CFF"),
             Light => new Palette(
                 Canvas: "#F4F6F9", Rail: "#FFFFFF", Panel: "#FFFFFF", Stroke: "#E2E8F0",
                 Field: "#EEF2F6", Hover: "#F1F5F9", Selected: "#EFF6FF",
@@ -82,24 +82,24 @@ internal static class ThemeManager
         SetBrush(dict, "SkySoft", p.SkySoft);
 
         // Translucent window tint lets Win11 Acrylic/Mica shine through while preserving legibility.
-        SetBrush(dict, "WindowTint", (isLight ? "#A6" : "#9E") + p.Canvas[1..]);
-        dict["Ambient"] = Parse((isLight ? "#2A" : "#34") + p.Mint[1..]);
-        dict["AccentGlow"] = Parse((isLight ? "#24" : "#38") + p.Sky[1..]);
+        SetBrush(dict, "WindowTint", (isLight ? "#A6" : key == Obsidian ? "#E6" : "#9E") + p.Canvas[1..]);
+        dict["Ambient"] = Parse((isLight ? "#2A" : key == Obsidian ? "#30" : "#34") + p.Mint[1..]);
+        dict["AccentGlow"] = Parse((isLight ? "#24" : key == Obsidian ? "#32" : "#38") + p.Sky[1..]);
         var glassEdge = Parse(isLight ? "#200C3763" : "#18FFFFFF");
         dict["GlassEdge"] = glassEdge;
 
         // Clean, deep translucent glass surfaces (no muddy gray top wash).
-        SetBrush(dict, "GlassBase", isLight ? "#D2FFFFFF" : "#B4" + p.Panel[1..]);
-        SetBrush(dict, "RailBase", isLight ? "#A8FFFFFF" : "#7A" + p.Rail[1..]);
+        SetBrush(dict, "GlassBase", isLight ? "#D2FFFFFF" : (key == Obsidian ? "#C2" : "#B4") + p.Panel[1..]);
+        SetBrush(dict, "RailBase", isLight ? "#A8FFFFFF" : (key == Obsidian ? "#9E" : "#7A") + p.Rail[1..]);
 
         // Whisper-clean translucent active nav capsule (matching Android's Liquid Glass indicator).
-        SetBrush(dict, "PillBase", isLight ? "#182563EB" : "#1AFFFFFF");
-        SetBrush(dict, "PillEdge", isLight ? "#282563EB" : "#22FFFFFF");
+        SetBrush(dict, "PillBase", isLight ? "#182563EB" : key == Obsidian ? "#16FFFFFF" : "#1AFFFFFF");
+        SetBrush(dict, "PillEdge", isLight ? "#282563EB" : key == Obsidian ? "#1CFFFFFF" : "#22FFFFFF");
 
         // Restrained, desktop-native button tokens (no plastic gloss).
-        SetBrush(dict, "AccentGlassBg", (isLight ? "#16" : "#1C") + p.Mint[1..]);
-        SetBrush(dict, "AccentGlassHover", (isLight ? "#26" : "#2E") + p.Mint[1..]);
-        SetBrush(dict, "AccentGlassEdge", (isLight ? "#36" : "#3C") + p.Mint[1..]);
+        SetBrush(dict, "AccentGlassBg", (isLight ? "#16" : key == Obsidian ? "#26" : "#1C") + p.Mint[1..]);
+        SetBrush(dict, "AccentGlassHover", (isLight ? "#26" : key == Obsidian ? "#38" : "#2E") + p.Mint[1..]);
+        SetBrush(dict, "AccentGlassEdge", (isLight ? "#36" : key == Obsidian ? "#64" : "#3C") + p.Mint[1..]);
         SetBrush(dict, "ButtonBg", isLight ? "#CCFFFFFF" : "#0EFFFFFF");
         SetBrush(dict, "ButtonHover", isLight ? "#F2FFFFFF" : "#1AFFFFFF");
         SetBrush(dict, "ButtonBorder", isLight ? "#1E0F172A" : "#18FFFFFF");
@@ -110,10 +110,10 @@ internal static class ThemeManager
 
         // Delicate opposing diagonal specular rim (restrained, never harsh).
         var glassRim = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        glassRim.GradientStops.Add(new GradientStop(Parse(isLight ? "#E6FFFFFF" : "#54FFFFFF"), 0));
+        glassRim.GradientStops.Add(new GradientStop(Parse(isLight ? "#E6FFFFFF" : key == Obsidian ? "#34FFFFFF" : "#54FFFFFF"), 0));
         glassRim.GradientStops.Add(new GradientStop(glassEdge, 0.24));
         glassRim.GradientStops.Add(new GradientStop(glassEdge, 0.78));
-        glassRim.GradientStops.Add(new GradientStop(Parse(isLight ? "#B8FFFFFF" : "#34ECF7FF"), 1));
+        glassRim.GradientStops.Add(new GradientStop(Parse(isLight ? "#B8FFFFFF" : key == Obsidian ? "#22D8ECFF" : "#34ECF7FF"), 1));
         glassRim.Freeze();
         dict["GlassRim"] = glassRim;
 
