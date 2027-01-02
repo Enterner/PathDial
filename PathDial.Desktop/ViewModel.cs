@@ -427,9 +427,40 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         demoConnected ? "演示连接" : session.EngineStatus.Message.Length != 0 ? session.EngineStatus.Message :
         IsActive ? Engines.First(mode => mode.Key == Mode).Name : "选择节点与应用后开启代理";
     public string Outlet => Egress.Length == 0 ? "系统默认" : $"{Egress} · {(LinkOnline ? "在线" : "离线")}";
-    public string ConnectionCount => session.Traffic.Count.ToString();
-    public string Upload => FormatBytes(session.Traffic.Upload);
-    public string Download => FormatBytes(session.Traffic.Download);
+    private long lastUpload, lastDownload;
+    private DateTime lastTrafficAt;
+    private long upSpeedBps, downSpeedBps;
+    private readonly long[] downHistory = new long[24];
+    private readonly long[] upHistory = new long[24];
+    private int historyCursor;
+
+    public string ConnectionCount => demo ? "18" : session.Traffic.Count.ToString();
+    public string Upload => demo ? "128.4 MiB" : FormatBytes(session.Traffic.Upload);
+    public string Download => demo ? "1.42 GiB" : FormatBytes(session.Traffic.Download);
+    public string UpSpeed => demo ? "1.8 MB/s" : FormatSpeed(upSpeedBps);
+    public string DownSpeed => demo ? "14.6 MB/s" : FormatSpeed(downSpeedBps);
+    public System.Windows.Media.PointCollection DownSparklinePoints => BuildSparkline(downHistory, 320, 56, closed: false);
+    public System.Windows.Media.PointCollection DownSparklineArea => BuildSparkline(downHistory, 320, 56, closed: true);
+    public System.Windows.Media.PointCollection UpSparklinePoints => BuildSparkline(upHistory, 320, 56, closed: false);
+
+    public string Theme
+    {
+        get => ThemeManager.Normalize(settings.Theme);
+        set
+        {
+            var next = ThemeManager.Normalize(value);
+            if (next == Theme) return;
+            SavePreference(settings with { Theme = next });
+            ThemeManager.Apply(next);
+            Changed();
+            Changed(nameof(IsThemeGraphite));
+            Changed(nameof(IsThemeObsidian));
+            Changed(nameof(IsThemeLight));
+        }
+    }
+    public bool IsThemeGraphite => Theme == ThemeManager.Graphite;
+    public bool IsThemeObsidian => Theme == ThemeManager.Obsidian;
+    public bool IsThemeLight => Theme == ThemeManager.Light;
     public string MihomoPath => settings.Mihomo;
     public string ProxiFyrePath => settings.Proxifyre;
     public bool IsToggling => busy && busyTag == "toggle";
@@ -1378,8 +1409,82 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         ProxyLink.Publish(current);
     }
 
+    private void UpdateTrafficSpeed()
+    {
+        if (demo)
+        {
+            if (downHistory[0] == 0)
+            {
+                long[] sampleDown = [420, 560, 490, 780, 920, 840, 1150, 1340, 1080, 1420, 1290, 1580, 1460, 1720, 1610, 1890, 1540, 1420, 1680, 1790, 1620, 1510, 1480, 1460];
+                long[] sampleUp = [110, 140, 130, 190, 220, 210, 280, 310, 260, 340, 300, 370, 330, 410, 380, 440, 350, 310, 380, 420, 360, 320, 310, 290];
+                Array.Copy(sampleDown, downHistory, downHistory.Length);
+                Array.Copy(sampleUp, upHistory, upHistory.Length);
+            }
+            return;
+        }
+        var now = DateTime.UtcNow;
+        var traffic = session.Traffic;
+        if (!IsActive)
+        {
+            upSpeedBps = 0;
+            downSpeedBps = 0;
+            lastUpload = 0;
+            lastDownload = 0;
+            lastTrafficAt = now;
+            downHistory[historyCursor] = 0;
+            upHistory[historyCursor] = 0;
+            historyCursor = (historyCursor + 1) % downHistory.Length;
+            return;
+        }
+        var elapsed = (now - lastTrafficAt).TotalSeconds;
+        if (lastTrafficAt != default && elapsed >= 0.3)
+        {
+            var du = Math.Max(0, traffic.Upload - lastUpload);
+            var dd = Math.Max(0, traffic.Download - lastDownload);
+            upSpeedBps = (long)(du / elapsed);
+            downSpeedBps = (long)(dd / elapsed);
+            downHistory[historyCursor] = downSpeedBps;
+            upHistory[historyCursor] = upSpeedBps;
+            historyCursor = (historyCursor + 1) % downHistory.Length;
+        }
+        lastUpload = traffic.Upload;
+        lastDownload = traffic.Download;
+        lastTrafficAt = now;
+    }
+
+    private System.Windows.Media.PointCollection BuildSparkline(long[] samples, double width, double height, bool closed)
+    {
+        if (demo && downHistory[0] == 0) UpdateTrafficSpeed();
+        var points = new System.Windows.Media.PointCollection();
+        var n = samples.Length;
+        long max = 1024;
+        for (var i = 0; i < n; i++)
+        {
+            if (samples[i] > max) max = samples[i];
+        }
+        if (closed) points.Add(new System.Windows.Point(0, height));
+        for (var i = 0; i < n; i++)
+        {
+            var idx = demo ? i : (historyCursor + i) % n;
+            var x = width * i / (n - 1);
+            var ratio = Math.Clamp((double)samples[idx] / max, 0, 1);
+            var y = height - 4 - ratio * (height - 10);
+            points.Add(new System.Windows.Point(x, y));
+        }
+        if (closed) points.Add(new System.Windows.Point(width, height));
+        return points;
+    }
+
+    internal static string FormatSpeed(long bps)
+    {
+        if (bps < 1024) return $"{bps} B/s";
+        if (bps < 1024 * 1024) return $"{bps / 1024d:N1} KB/s";
+        return $"{bps / (1024d * 1024):N1} MB/s";
+    }
+
     private void RefreshState(bool poll = false)
     {
+        UpdateTrafficSpeed();
         SyncProxyLink();
         SyncStrategyGroupRows();
         RebuildDropdownItems();
@@ -1389,7 +1494,10 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             nameof(IsActive), nameof(StateText), nameof(EngineMessage), nameof(Outlet), nameof(Mode), nameof(Egress), nameof(SelectedAdapter), nameof(CanProbe),
             nameof(HasNodes), nameof(NodeLabel), nameof(CurrentDelay), nameof(EmptyNodesMessage), nameof(SubscriptionStatus),
             nameof(MihomoPath), nameof(ProxiFyrePath), nameof(ProbeUrl),
-            nameof(ConnectionCount), nameof(Upload), nameof(Download), nameof(AutoRecover), nameof(NotifyDrop),
+            nameof(ConnectionCount), nameof(Upload), nameof(Download), nameof(UpSpeed), nameof(DownSpeed),
+            nameof(DownSparklinePoints), nameof(DownSparklineArea), nameof(UpSparklinePoints),
+            nameof(Theme), nameof(IsThemeGraphite), nameof(IsThemeObsidian), nameof(IsThemeLight),
+            nameof(AutoRecover), nameof(NotifyDrop),
             nameof(MinimizeToTray), nameof(CompactNodeNames), nameof(AutoStartEnabled), nameof(AutoStartElsewhere), nameof(CanToggleAutoStart),
             nameof(IsToggling), nameof(IsRecovering), nameof(IsTestingOne), nameof(IsTestingAll),
             nameof(IsApplyingSubnet), nameof(IsClearingSubnet), nameof(IsRefreshingAdapters), nameof(IsCheckingDiagnostics),

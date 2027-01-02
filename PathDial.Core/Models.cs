@@ -205,6 +205,7 @@ public sealed record Settings
     public bool NotifyEgressDrop { get; init; } = true;
     public bool MinimizeToTray { get; init; } = true;
     public bool CompactNodeNames { get; init; }
+    public string Theme { get; init; } = "graphite";
     public bool ProxyActive { get; init; }
 
     public static string FormatNodeName(string raw, bool compact)

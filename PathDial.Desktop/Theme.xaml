@@ -2,18 +2,54 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     xmlns:local="clr-namespace:PathDial.Desktop">
-  <SolidColorBrush x:Key="Canvas" Color="#0D121B"/>
-  <SolidColorBrush x:Key="Rail" Color="#111824"/>
-  <SolidColorBrush x:Key="Panel" Color="#171F2D"/>
-  <SolidColorBrush x:Key="Stroke" Color="#2A374A"/>
-  <SolidColorBrush x:Key="Field" Color="#101722"/>
-  <SolidColorBrush x:Key="Hover" Color="#212E40"/>
-  <SolidColorBrush x:Key="Selected" Color="#143A40"/>
-  <SolidColorBrush x:Key="Ink" Color="#F3F7FC"/>
-  <SolidColorBrush x:Key="Muted" Color="#A4B4C9"/>
-  <SolidColorBrush x:Key="Mint" Color="#61E4CC"/>
-  <SolidColorBrush x:Key="Sky" Color="#82C7FF"/>
-  <SolidColorBrush x:Key="Warn" Color="#FCD38D"/>
+  <SolidColorBrush x:Key="Canvas" Color="#111215"/>
+  <SolidColorBrush x:Key="Rail" Color="#15171B"/>
+  <SolidColorBrush x:Key="Panel" Color="#191B1F"/>
+  <SolidColorBrush x:Key="Stroke" Color="#272B33"/>
+  <SolidColorBrush x:Key="Field" Color="#22252B"/>
+  <SolidColorBrush x:Key="Hover" Color="#262A32"/>
+  <SolidColorBrush x:Key="Selected" Color="#142922"/>
+  <SolidColorBrush x:Key="Ink" Color="#F5F7FA"/>
+  <SolidColorBrush x:Key="Muted" Color="#8E94A0"/>
+  <SolidColorBrush x:Key="Mint" Color="#34D399"/>
+  <SolidColorBrush x:Key="Sky" Color="#A78BFA"/>
+  <SolidColorBrush x:Key="Warn" Color="#F59E0B"/>
+  <SolidColorBrush x:Key="PrimaryBg" Color="#34D399"/>
+  <SolidColorBrush x:Key="PrimaryInk" Color="#091310"/>
+  <SolidColorBrush x:Key="HeroBorder" Color="#246652"/>
+  <SolidColorBrush x:Key="HeroSub" Color="#9CA3AF"/>
+  <SolidColorBrush x:Key="MintSoft" Color="#2234D399"/>
+  <SolidColorBrush x:Key="SkySoft" Color="#22A78BFA"/>
+  <Geometry x:Key="IconDashboard">M3,5 A2,2 0 0,1 5,3 H9 A2,2 0 0,1 11,5 V10 A2,2 0 0,1 9,12 H5 A2,2 0 0,1 3,10 Z M13,5 A2,2 0 0,1 15,3 H19 A2,2 0 0,1 21,5 V7 A2,2 0 0,1 19,9 H15 A2,2 0 0,1 13,7 Z M13,14 A2,2 0 0,1 15,12 H19 A2,2 0 0,1 21,14 V19 A2,2 0 0,1 19,21 H15 A2,2 0 0,1 13,19 Z M3,17 A2,2 0 0,1 5,15 H9 A2,2 0 0,1 11,17 V19 A2,2 0 0,1 9,21 H5 A2,2 0 0,1 3,19 Z</Geometry>
+  <Geometry x:Key="IconGlobe">M12,3 A9,9 0 1,0 12,21 A9,9 0 1,0 12,3 M12,3 C8.8,6.5 8.8,17.5 12,21 C15.2,17.5 15.2,6.5 12,3 M3.5,12 H20.5</Geometry>
+  <Geometry x:Key="IconApps">M3.5,5.5 A2,2 0 0,1 5.5,3.5 H8.5 A2,2 0 0,1 10.5,5.5 V8.5 A2,2 0 0,1 8.5,10.5 H5.5 A2,2 0 0,1 3.5,8.5 Z M13.5,5.5 A2,2 0 0,1 15.5,3.5 H18.5 A2,2 0 0,1 20.5,5.5 V8.5 A2,2 0 0,1 18.5,10.5 H15.5 A2,2 0 0,1 13.5,8.5 Z M3.5,15.5 A2,2 0 0,1 5.5,13.5 H8.5 A2,2 0 0,1 10.5,15.5 V18.5 A2,2 0 0,1 8.5,20.5 H5.5 A2,2 0 0,1 3.5,18.5 Z M17,13.5 A3.5,3.5 0 1,0 17,20.5 A3.5,3.5 0 1,0 17,13.5 Z</Geometry>
+  <Geometry x:Key="IconRoute">M6,3.5 A2.5,2.5 0 1,0 6,8.5 A2.5,2.5 0 1,0 6,3.5 M18,3.5 A2.5,2.5 0 1,0 18,8.5 A2.5,2.5 0 1,0 18,3.5 M12,15.5 A2.5,2.5 0 1,0 12,20.5 A2.5,2.5 0 1,0 12,15.5 M18,8.5 V10 A2.5,2.5 0 0,1 15.5,12.5 H8.5 A2.5,2.5 0 0,1 6,10 V8.5 M12,12.5 V15.5</Geometry>
+  <Geometry x:Key="IconSliders">M4,6 H9 M13,6 H20 M4,12 H15 M19,12 H20 M4,18 H7 M11,18 H20 M9,4 V8 M15,10 V14 M7,16 V20</Geometry>
+  <Geometry x:Key="IconActivity">M3,12 H7 L10,5 L14,19 L17,12 H21</Geometry>
+  <Geometry x:Key="IconArrowDown">M12,5 V19 M6.5,13.5 L12,19 L17.5,13.5</Geometry>
+  <Geometry x:Key="IconArrowUp">M12,19 V5 M6.5,10.5 L12,5 L17.5,10.5</Geometry>
+  <Geometry x:Key="IconOutlet">M4.5,12.5 A10.5,10.5 0 0,1 19.5,12.5 M8,16 A5.5,5.5 0 0,1 16,16 M12,19.2 A0.8,0.8 0 1,0 12,20.8 A0.8,0.8 0 1,0 12,19.2</Geometry>
+  <Geometry x:Key="IconPower">M18,6.8 A8.2,8.2 0 1,1 6,6.8 M12,3 V11</Geometry>
+  <Style x:Key="VecIcon" TargetType="Path">
+    <Setter Property="Width" Value="18"/>
+    <Setter Property="Height" Value="18"/>
+    <Setter Property="Stretch" Value="Uniform"/>
+    <Setter Property="StrokeThickness" Value="1.85"/>
+    <Setter Property="StrokeStartLineCap" Value="Round"/>
+    <Setter Property="StrokeEndLineCap" Value="Round"/>
+    <Setter Property="StrokeLineJoin" Value="Round"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="HorizontalAlignment" Value="Center"/>
+  </Style>
+  <LinearGradientBrush x:Key="HeroBackground" StartPoint="0,0" EndPoint="1,0.7">
+    <GradientStop Color="#191C21" Offset="0"/>
+    <GradientStop Color="#162120" Offset="0.55"/>
+    <GradientStop Color="#142923" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="SparkFill" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#4034D399" Offset="0"/>
+    <GradientStop Color="#0034D399" Offset="1"/>
+  </LinearGradientBrush>
   <BooleanToVisibilityConverter x:Key="VisibleWhenTrue"/>
   <local:InverseBooleanToVisibilityConverter x:Key="CollapsedWhenTrue"/>
   <Style x:Key="Spinner" TargetType="Control">
@@ -55,52 +91,54 @@
   </Style>
   <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
     <Setter Property="MinHeight" Value="36"/>
-    <Setter Property="Padding" Value="13,6"/>
-    <Setter Property="CornerRadius" Value="7"/>
+    <Setter Property="Padding" Value="14,6"/>
+    <Setter Property="CornerRadius" Value="10"/>
   </Style>
   <Style x:Key="PageTitle" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="26"/>
+    <Setter Property="FontSize" Value="25"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
   </Style>
   <Style x:Key="SectionTitle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="16"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
   </Style>
   <Style x:Key="Caption" TargetType="TextBlock">
-    <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
     <Setter Property="FontSize" Value="13"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
   <Style x:Key="Surface" TargetType="Border">
-    <Setter Property="Background" Value="{StaticResource Panel}"/>
-    <Setter Property="BorderBrush" Value="{StaticResource Stroke}"/>
+    <Setter Property="Background" Value="{DynamicResource Panel}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Stroke}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="12"/>
+    <Setter Property="CornerRadius" Value="16"/>
     <Setter Property="Padding" Value="20"/>
   </Style>
   <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-    <Setter Property="Height" Value="36"/><Setter Property="Padding" Value="9,0"/>
+    <Setter Property="Height" Value="36"/><Setter Property="Padding" Value="10,0"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
-    <Setter Property="Background" Value="{StaticResource Field}"/>
-    <Setter Property="Foreground" Value="{StaticResource Ink}"/>
-    <Setter Property="BorderBrush" Value="{StaticResource Stroke}"/>
-    <Setter Property="CaretBrush" Value="{StaticResource Ink}"/>
+    <Setter Property="Background" Value="{DynamicResource Field}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Stroke}"/>
+    <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
   </Style>
   <Style TargetType="PasswordBox">
-    <Setter Property="Height" Value="36"/><Setter Property="Padding" Value="9,0"/>
+    <Setter Property="Height" Value="36"/><Setter Property="Padding" Value="10,0"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
-    <Setter Property="Background" Value="{StaticResource Field}"/><Setter Property="Foreground" Value="{StaticResource Ink}"/>
-    <Setter Property="BorderBrush" Value="{StaticResource Stroke}"/><Setter Property="CaretBrush" Value="{StaticResource Ink}"/>
+    <Setter Property="Background" Value="{DynamicResource Field}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Stroke}"/><Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="PasswordBox">
           <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-              BorderThickness="1" CornerRadius="5">
+              BorderThickness="1" CornerRadius="8">
             <ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="Center"
                 HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
           </Border>
           <ControlTemplate.Triggers>
-            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{StaticResource Sky}"/></Trigger>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Sky}"/></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.6"/></Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -110,25 +148,25 @@
   <Style x:Key="FieldCombo" TargetType="ComboBox">
     <Setter Property="MinHeight" Value="36"/>
     <Setter Property="ToolTip" Value="{Binding SelectedItem, RelativeSource={RelativeSource Self}}"/>
-    <Setter Property="Foreground" Value="{StaticResource Ink}"/>
-    <Setter Property="Background" Value="{StaticResource Field}"/>
-    <Setter Property="BorderBrush" Value="{StaticResource Stroke}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="Background" Value="{DynamicResource Field}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Stroke}"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="ItemContainerStyle">
       <Setter.Value>
         <Style TargetType="ComboBoxItem">
-          <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+          <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
           <Setter Property="Padding" Value="9,6"/>
           <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
           <Setter Property="Template">
             <Setter.Value>
               <ControlTemplate TargetType="ComboBoxItem">
-                <Border x:Name="OptionSurface" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="4">
+                <Border x:Name="OptionSurface" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="6">
                   <ContentPresenter/>
                 </Border>
                 <ControlTemplate.Triggers>
-                  <Trigger Property="IsSelected" Value="True"><Setter TargetName="OptionSurface" Property="Background" Value="{StaticResource Selected}"/></Trigger>
-                  <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="OptionSurface" Property="Background" Value="{StaticResource Hover}"/></Trigger>
+                  <Trigger Property="IsSelected" Value="True"><Setter TargetName="OptionSurface" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+                  <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="OptionSurface" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
                 </ControlTemplate.Triggers>
               </ControlTemplate>
             </Setter.Value>
@@ -144,24 +182,24 @@
                 IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
               <ToggleButton.Template>
                 <ControlTemplate TargetType="ToggleButton">
-                  <Border x:Name="FieldSurface" Background="{StaticResource Field}" BorderBrush="{StaticResource Stroke}"
-                      BorderThickness="1" CornerRadius="7">
+                  <Border x:Name="FieldSurface" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Stroke}"
+                      BorderThickness="1" CornerRadius="10">
                     <ui:SymbolIcon Symbol="ChevronDown24" FontSize="12" HorizontalAlignment="Right" Margin="0,0,10,0"
-                        Foreground="{StaticResource Muted}"/>
+                        Foreground="{DynamicResource Muted}"/>
                   </Border>
                   <ControlTemplate.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FieldSurface" Property="BorderBrush" Value="{StaticResource Sky}"/></Trigger>
-                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="FieldSurface" Property="BorderBrush" Value="{StaticResource Mint}"/></Trigger>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FieldSurface" Property="BorderBrush" Value="{DynamicResource Sky}"/></Trigger>
+                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="FieldSurface" Property="BorderBrush" Value="{DynamicResource Mint}"/></Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
               </ToggleButton.Template>
             </ToggleButton>
             <TextBlock Text="{Binding SelectedItem, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis"
-                VerticalAlignment="Center" Margin="11,0,32,0" IsHitTestVisible="False"/>
+                Foreground="{DynamicResource Ink}" VerticalAlignment="Center" Margin="11,0,32,0" IsHitTestVisible="False"/>
             <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True"
                 PopupAnimation="Fade" Focusable="False">
-              <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="5"
-                  MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}" Padding="3">
+              <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Stroke}" BorderThickness="1" CornerRadius="10"
+                  MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}" Padding="4">
                 <ScrollViewer CanContentScroll="True"><ItemsPresenter/></ScrollViewer>
               </Border>
             </Popup>

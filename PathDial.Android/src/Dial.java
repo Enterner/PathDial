@@ -50,6 +50,9 @@ public final class Dial extends Application {
     volatile boolean checkingUpdate;
     volatile boolean downloadingUpdate;
     volatile int updatePercent = -1;
+    volatile long updateReceived;
+    volatile long updateTotal;
+    volatile long updateSpeed;
     volatile String updateStatus = "";
     private volatile long lastUpdateCheckAt;
     private final Deque<String> events = new ArrayDeque<>();
@@ -64,6 +67,18 @@ public final class Dial extends Application {
     int probeIndex() {
         int index = getSharedPreferences("options", 0).getInt("probe", 0);
         return index >= 0 && index < PROBES.length ? index : 0;
+    }
+
+    int themeIndex() {
+        int index = getSharedPreferences("options", 0).getInt("theme", 0);
+        return index >= 0 && index <= 2 ? index : 0;
+    }
+
+    void setThemeIndex(int index) {
+        int clamped = Math.max(0, Math.min(2, index));
+        getSharedPreferences("options", 0).edit().putInt("theme", clamped).apply();
+        Design.applyPalette(clamped);
+        changed(false);
     }
 
     boolean compactNodeNames() {
@@ -119,6 +134,9 @@ public final class Dial extends Application {
     volatile int remaining;
     volatile long connectedAt;
     volatile long txBytes, rxBytes, upSpeed, downSpeed;
+    final long[] downHistory = new long[24];
+    final long[] upHistory = new long[24];
+    int historyCursor;
     private long lastSampleAt;
     volatile boolean ready;
 
@@ -588,6 +606,9 @@ public final class Dial extends Application {
         }
         txBytes = Math.max(0L, tx);
         rxBytes = Math.max(0L, rx);
+        downHistory[historyCursor] = downSpeed;
+        upHistory[historyCursor] = upSpeed;
+        historyCursor = (historyCursor + 1) % downHistory.length;
         lastSampleAt = now;
     }
 
@@ -1296,6 +1317,9 @@ public final class Dial extends Application {
         rxBytes = 0;
         upSpeed = 0;
         downSpeed = 0;
+        Arrays.fill(downHistory, 0L);
+        Arrays.fill(upHistory, 0L);
+        historyCursor = 0;
         lastSampleAt = 0;
     }
 
@@ -1361,7 +1385,10 @@ public final class Dial extends Application {
         if (target == null || checkingUpdate || downloadingUpdate) return;
         downloadingUpdate = true;
         updatePercent = -1;
-        updateStatus = "正在下载 " + target.version + "…";
+        updateReceived = 0;
+        updateTotal = target.size;
+        updateSpeed = 0;
+        updateStatus = "正在连接…";
         changed(true);
         updateWorker.execute(() -> {
             try {
@@ -1369,10 +1396,14 @@ public final class Dial extends Application {
                     @Override public void onStatus(String message) {
                         updateStatus = message;
                         updatePercent = -1;
+                        updateSpeed = 0;
                         changed(true);
                     }
-                    @Override public void onProgress(String message, long received, long total) {
+                    @Override public void onProgress(String message, long received, long total, long speedBps) {
                         updateStatus = message;
+                        updateReceived = Math.max(0L, received);
+                        updateTotal = Math.max(0L, total);
+                        updateSpeed = Math.max(0L, speedBps);
                         updatePercent = (total > 0 && received >= 0)
                                 ? (int) Math.min(100L, Math.max(0L, received * 100L / total))
                                 : -1;
@@ -1380,15 +1411,18 @@ public final class Dial extends Application {
                     }
                 }, activeUpdateProxy());
                 updatePercent = -1;
+                updateSpeed = 0;
                 updateStatus = "正在准备安装 " + target.version + "…";
                 changed(true);
                 AppUpdate.install(this, apk);
                 updatePercent = -1;
+                updateSpeed = 0;
                 updateStatus = "请在系统弹窗中确认更新";
                 changed(true);
             } catch (Exception e) {
                 downloadingUpdate = false;
                 updatePercent = -1;
+                updateSpeed = 0;
                 String msg = e.getMessage();
                 updateStatus = "更新未完成：" + (msg == null || msg.isEmpty() ? e.getClass().getSimpleName() : msg);
                 changed(true);

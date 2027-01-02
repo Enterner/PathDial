@@ -237,6 +237,7 @@ public static class WindowsUpdate
         var buffer = new byte[81920];
         long reported = 0;
         var lastReportAt = Environment.TickCount64;
+        double speedBps = 0;
         while (true)
         {
             timeout.CancelAfter(stall);
@@ -245,18 +246,25 @@ public static class WindowsUpdate
             await temp.WriteAsync(buffer.AsMemory(0, read), timeout.Token);
             if (!trackProgress) continue;
             var now = Environment.TickCount64;
+            var elapsedMs = now - lastReportAt;
             var done = total > 0 && temp.Length >= total;
-            if (!done && temp.Length - reported < 131072 && now - lastReportAt < 120) continue;
+            if (!done && (temp.Length - reported < 131072 || elapsedMs < 150) && elapsedMs < 400) continue;
+            if (elapsedMs > 0)
+            {
+                var instant = (temp.Length - reported) * 1000.0 / elapsedMs;
+                speedBps = speedBps <= 0 ? instant : (speedBps * 2.0 + instant) / 3.0;
+            }
             reported = temp.Length;
             lastReportAt = now;
+            var speedText = speedBps > 0 ? $" · {FormatSize((long)speedBps)}/s" : "";
             if (total > 0)
             {
                 var fraction = Math.Clamp((double)reported / total, 0.0, 1.0);
-                status.Report(new($"正在下载 Windows {v} · {FormatSize(reported)} / {FormatSize(total)} ({Math.Round(fraction * 100):0}%)", fraction));
+                status.Report(new($"正在下载 Windows {v} · {FormatSize(reported)} / {FormatSize(total)}{speedText}", fraction));
             }
             else
             {
-                status.Report(new($"正在下载 Windows {v} · 已下载 {FormatSize(reported)}"));
+                status.Report(new($"正在下载 Windows {v} · 已下载 {FormatSize(reported)}{speedText}"));
             }
         }
         if (trackProgress && total > 0 && reported < temp.Length)

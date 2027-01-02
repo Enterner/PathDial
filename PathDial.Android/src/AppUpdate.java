@@ -65,7 +65,7 @@ final class AppUpdate {
 
     interface Progress {
         void onStatus(String message);
-        default void onProgress(String message, long received, long total) {
+        default void onProgress(String message, long received, long total, long speedBps) {
             onStatus(message);
         }
     }
@@ -226,7 +226,7 @@ final class AppUpdate {
                 if (!matchesSha256(part, release.sha256)) throw new IOException("安装包校验不匹配");
             } catch (IOException primaryError) {
                 if (part.exists()) part.delete();
-                progress.onProgress("下载中断，正在尝试同版本仓库镜像…", -1L, -1L);
+                progress.onProgress("下载中断，正在尝试同版本仓库镜像…", -1L, -1L, 0L);
                 downloadFile(release, part, true, progress, proxy);
                 if (!matchesSha256(part, release.sha256)) {
                     part.delete();
@@ -254,41 +254,49 @@ final class AppUpdate {
             long total = conn.getContentLengthLong();
             if (total <= 0) total = release.size;
             if (total > 0) {
-                progress.onProgress("正在下载 " + release.version + " · 0.0 MB / " + formatSize(total) + " (0%)", 0L, total);
+                progress.onProgress("正在下载 " + release.version, 0L, total, 0L);
             } else {
-                progress.onProgress("正在下载 " + release.version + "…", -1L, -1L);
+                progress.onProgress("正在下载 " + release.version + "…", -1L, -1L, 0L);
             }
             byte[] buffer = new byte[81920];
             long received = 0;
             long reported = 0;
             long lastReportAt = System.nanoTime();
+            long speedBps = 0;
             try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(dest)) {
                 int read;
                 while ((read = in.read(buffer)) != -1) {
                     out.write(buffer, 0, read);
                     received += read;
                     long now = System.nanoTime();
+                    long elapsedNs = now - lastReportAt;
                     boolean done = total > 0 && received >= total;
-                    if (done || received - reported >= 131072 || now - lastReportAt >= 150_000_000L) {
+                    if (done || (received - reported >= 131072 && elapsedNs >= 150_000_000L) || elapsedNs >= 400_000_000L) {
+                        if (elapsedNs > 0) {
+                            long instant = (received - reported) * 1_000_000_000L / elapsedNs;
+                            speedBps = speedBps == 0 ? instant : (speedBps * 2 + instant) / 3;
+                        }
                         reported = received;
                         lastReportAt = now;
                         if (total > 0) {
-                            int pct = (int) Math.min(100L, Math.max(0L, received * 100L / total));
-                            progress.onProgress("正在下载 " + release.version + " · "
-                                    + formatSize(received) + " / " + formatSize(total) + " (" + pct + "%)", received, total);
+                            progress.onProgress("正在下载 " + release.version, received, total, speedBps);
                         } else {
-                            progress.onProgress("正在下载 " + release.version + " · 已下载 " + formatSize(received), received, -1L);
+                            progress.onProgress("已下载 " + formatSize(received), received, -1L, speedBps);
                         }
                     }
                 }
             }
             if (total > 0 && reported < received) {
-                progress.onProgress("正在下载 " + release.version + " · "
-                        + formatSize(received) + " / " + formatSize(total) + " (100%)", received, total);
+                progress.onProgress("正在下载 " + release.version, received, total, speedBps);
             }
         } finally {
             conn.disconnect();
         }
+    }
+
+    static String formatDownloadProgress(long received, long total) {
+        int pct = (int) Math.min(100L, Math.max(0L, received * 100L / total));
+        return "正在下载 " + pct + "%";
     }
 
     static String formatSize(long bytes) {

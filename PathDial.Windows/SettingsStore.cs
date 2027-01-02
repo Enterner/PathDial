@@ -104,6 +104,8 @@ public sealed class SettingsStore(string? localAppData = null)
             AutoRecoverEgress = Bool(document, "auto_recover_egress"),
             NotifyEgressDrop = Bool(document, "notify_egress_drop", true),
             MinimizeToTray = Bool(document, "minimize_to_tray", true),
+            CompactNodeNames = Bool(document, "compact_node_names"),
+            Theme = String(document, "theme") is { Length: > 0 } savedTheme ? savedTheme : "graphite",
             ProxyActive = Bool(document, "proxy_active"),
             SubnetActive = Bool(document, "subnet_active"),
             Apps = presets.Length > 0 ? presets.First(p => p.Id == currentPresetId).Apps : legacyApps,

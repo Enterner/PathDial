@@ -81,7 +81,6 @@ internal static class SnapshotPreview
             model.Page = index;
             if (index == 4)
             {
-                // Scroll settings page down to show the update progress card.
                 host.Measure(new Size(1120, 740));
                 host.Arrange(new Rect(0, 0, 1120, 740));
                 host.UpdateLayout();
@@ -93,6 +92,33 @@ internal static class SnapshotPreview
             }
             RenderElement(host, 1120, 740, Path.Combine(outputDirectory, fileName));
         }
+
+        // Render dashboard in all 3 built-in themes (fresh window per theme so DynamicResource resolves cleanly off-screen)
+        foreach (var (themeKey, fileName) in new[]
+        {
+            (ThemeManager.Graphite, "win_theme_graphite.png"),
+            (ThemeManager.Obsidian, "win_theme_obsidian.png"),
+            (ThemeManager.Light, "win_theme_light.png")
+        })
+        {
+            model.Theme = themeKey;
+            ThemeManager.Apply(themeKey);
+            model.Page = 0;
+            var themedWindow = new MainWindow(model, demo: true, headless: true);
+            var themedContent = (FrameworkElement)themedWindow.Content;
+            themedWindow.Content = null;
+            var themedHost = new Border
+            {
+                Background = (Brush)Application.Current.FindResource("Canvas"),
+                DataContext = model,
+                Child = themedContent
+            };
+            System.Windows.Documents.TextElement.SetForeground(themedHost, (Brush)Application.Current.FindResource("Ink"));
+            System.Windows.Documents.TextElement.SetFontFamily(themedHost, themedWindow.FontFamily);
+            System.Windows.Documents.TextElement.SetFontSize(themedHost, themedWindow.FontSize);
+            RenderElement(themedHost, 1120, 740, Path.Combine(outputDirectory, fileName));
+        }
+        ThemeManager.Apply(ThemeManager.Graphite);
     }
 
     private static IEnumerable<T> FindDescendants<T>(DependencyObject root) where T : DependencyObject

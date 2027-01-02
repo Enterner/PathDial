@@ -110,7 +110,7 @@ final class DependencySheet {
         if (!dependents.isEmpty()) {
             LinearLayout revBox = ui.card(false, false);
             ui.pad(revBox, 12, 10);
-            ui.add(revBox, ui.label("依赖它的软件（" + dependents.size() + "）", 12, 0xff84baff, true), 0);
+            ui.add(revBox, ui.label("依赖它的软件（" + dependents.size() + "）", 12, Design.LINK_INK, true), 0);
             Set<String> activePrimary = dial.apps();
             for (String ownerPkg : dependents) {
                 boolean active = activePrimary.contains(ownerPkg);
@@ -168,7 +168,7 @@ final class DependencySheet {
 
     private void confirm(Dial.Scope scope) {
         boolean inherit = scope == Dial.Scope.INHERIT;
-        new AlertDialog.Builder(ui).setTitle(inherit ? "恢复全局配置？" : "更新全局配置？")
+        ui.dialogBuilder().setTitle(inherit ? "恢复全局配置？" : "更新全局配置？")
                 .setMessage(inherit ? "移除本预设的单独设置，恢复使用全局的 " + dial.globalDeps(pkg).size() + " 个依赖。"
                         : "将覆盖跟随全局配置的预设中「" + name + "」的依赖，并移除当前预设的单独设置。")
                 .setNegativeButton("取消", null)
@@ -227,7 +227,7 @@ final class DependencySheet {
             }
         };
         lv.setAdapter(adapter);
-        AlertDialog dlg = new AlertDialog.Builder(ui).setTitle("添加关联组件")
+        AlertDialog dlg = ui.dialogBuilder().setTitle("添加关联组件")
                 .setView(wrap).setNegativeButton("关闭", null).create();
         lv.setOnItemClickListener((p, v, pos, id) -> {
             String dep = filtered.get(pos).pkg;

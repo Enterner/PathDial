@@ -678,6 +678,12 @@ public partial class MainWindow : FluentWindow
     private void OnNodeScroll(object sender, ScrollChangedEventArgs args) =>
         _ = Dispatcher.InvokeAsync(UpdateViewport, DispatcherPriority.Background);
 
+    private void OnSelectTheme(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string theme })
+            model.Theme = theme;
+    }
+
     private void UpdateViewport()
     {
         if (deliberateExit || !IsLoaded) return;

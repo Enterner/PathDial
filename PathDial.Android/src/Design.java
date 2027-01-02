@@ -9,9 +9,80 @@ import android.widget.*;
 import static android.view.ViewGroup.LayoutParams.*;
 
 abstract class Design extends Activity {
-    static final int BG = 0xff0b1019, PANEL = 0xff151e2c, INSET = 0xff1d293a,
-            TEXT = 0xfff1f6ff, SUB = 0xff9daec3, MINT = 0xff5ee3bf, LINE = 0xff273344,
-            ACTIVE = 0xff13302f, WARN = 0xffffaf89, FAINT = 0xff69829d;
+    static int BG = 0xff111215, PANEL = 0xff191b1f, INSET = 0xff22252b,
+            TEXT = 0xfff5f7fa, SUB = 0xff8e94a0, MINT = 0xff34d399, ON_MINT = 0xff091310,
+            PRIMARY_BG = 0xff34d399, PRIMARY_TEXT = 0xff091310,
+            LINE = 0xff272b33, ACTIVE = 0xff142922, ACTIVE_LINE = 0xff246652,
+            WARN = 0xfff59e0b, FAINT = 0xff626975, UP_COLOR = 0xffa78bfa,
+            NAV_BG = 0xff16181d, RIPPLE = 0x26ffffff, GOLD = 0xfffbbf24,
+            LINK_INK = 0xff84baff, LINK_BG = 0xff172c46, LINK_LINE = 0xff365b84;
+    static boolean LIGHT_THEME = false;
+
+    static void applyPalette(int theme) {
+        if (theme == 1) { // Obsidian (Linear / Raycast)
+            BG = 0xff0a0c10; PANEL = 0xff13161c; INSET = 0xff1b1f29;
+            TEXT = 0xfff8fafc; SUB = 0xff8b94a5; MINT = 0xff10b981; ON_MINT = 0xff07120e;
+            PRIMARY_BG = 0xfff8fafc; PRIMARY_TEXT = 0xff0a0c10;
+            LINE = 0xff232833; ACTIVE = 0xff11241f; ACTIVE_LINE = 0xff1f5c49;
+            WARN = 0xfff59e0b; FAINT = 0xff5e6678; UP_COLOR = 0xff60a5fa;
+            NAV_BG = 0xff11141a; RIPPLE = 0x26ffffff; GOLD = 0xfffbbf24;
+            LINK_INK = 0xff60a5fa; LINK_BG = 0xff132238; LINK_LINE = 0xff284673;
+            LIGHT_THEME = false;
+        } else if (theme == 2) { // Crisp Light (Apple / Swiss)
+            BG = 0xfff4f6f9; PANEL = 0xffffffff; INSET = 0xffeef2f6;
+            TEXT = 0xff0f172a; SUB = 0xff64748b; MINT = 0xff2563eb; ON_MINT = 0xffffffff;
+            PRIMARY_BG = 0xff2563eb; PRIMARY_TEXT = 0xffffffff;
+            LINE = 0xffe2e8f0; ACTIVE = 0xffeff6ff; ACTIVE_LINE = 0xff93c5fd;
+            WARN = 0xffea580c; FAINT = 0xff94a3b8; UP_COLOR = 0xff10b981;
+            NAV_BG = 0xffffffff; RIPPLE = 0x180f172a; GOLD = 0xfff59e0b;
+            LINK_INK = 0xff1d4ed8; LINK_BG = 0xffeff6ff; LINK_LINE = 0xffbfdbfe;
+            LIGHT_THEME = true;
+        } else { // Graphite Mint (Bento default)
+            BG = 0xff111215; PANEL = 0xff191b1f; INSET = 0xff22252b;
+            TEXT = 0xfff5f7fa; SUB = 0xff8e94a0; MINT = 0xff34d399; ON_MINT = 0xff091310;
+            PRIMARY_BG = 0xff34d399; PRIMARY_TEXT = 0xff091310;
+            LINE = 0xff272b33; ACTIVE = 0xff142922; ACTIVE_LINE = 0xff246652;
+            WARN = 0xfff59e0b; FAINT = 0xff626975; UP_COLOR = 0xffa78bfa;
+            NAV_BG = 0xff16181d; RIPPLE = 0x26ffffff; GOLD = 0xfffbbf24;
+            LINK_INK = 0xff84baff; LINK_BG = 0xff172c46; LINK_LINE = 0xff365b84;
+            LIGHT_THEME = false;
+        }
+    }
+
+    void syncSystemBars() {
+        Window w = getWindow();
+        if (w == null) return;
+        w.setStatusBarColor(BG);
+        w.setNavigationBarColor(BG);
+        View decor = w.getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        decor.setSystemUiVisibility(LIGHT_THEME ? (flags | lightFlags) : (flags & ~lightFlags));
+    }
+
+    android.app.AlertDialog.Builder dialogBuilder() {
+        return new android.app.AlertDialog.Builder(this,
+                LIGHT_THEME ? android.R.style.Theme_Material_Light_Dialog_Alert : R.style.DialogTheme);
+    }
+
+    android.app.AlertDialog themed(android.app.AlertDialog dialog) {
+        dialog.setOnShowListener(d -> {
+            Window w = dialog.getWindow();
+            if (w != null) {
+                GradientDrawable bg = shape(PANEL, 22, LINE);
+                w.setBackgroundDrawable(new InsetDrawable(bg, dp(14)));
+            }
+            for (int id : new int[]{android.content.DialogInterface.BUTTON_POSITIVE,
+                    android.content.DialogInterface.BUTTON_NEUTRAL}) {
+                Button b = dialog.getButton(id);
+                if (b != null) b.setTextColor(MINT);
+            }
+            Button neg = dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE);
+            if (neg != null) neg.setTextColor(SUB);
+        });
+        return dialog;
+    }
+
     int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
     void pad(View v, int h, int y) { v.setPadding(dp(h), dp(y), dp(h), dp(y)); }
     GradientDrawable shape(int fill, int radius, int stroke) {
@@ -32,8 +103,8 @@ abstract class Design extends Activity {
             }
             action.run();
         });
-        v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x2affffff),
-                null, shape(Color.WHITE, 14, 0)));
+        v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(RIPPLE),
+                null, shape(Color.WHITE, 16, 0)));
     }
     LinearLayout box(boolean row) {
         LinearLayout view = new LinearLayout(this);
@@ -43,7 +114,8 @@ abstract class Design extends Activity {
     }
     LinearLayout card(boolean row, boolean active) {
         LinearLayout view = box(row);
-        view.setBackground(shape(active ? ACTIVE : PANEL, 17, active ? 0xff2c7768 : LINE));
+        view.setBackground(shape(active ? ACTIVE : PANEL, 20, active ? ACTIVE_LINE : LINE));
+        if (LIGHT_THEME) view.setElevation(dp(1.5f));
         pad(view, 16, 15);
         return view;
     }
@@ -71,23 +143,37 @@ abstract class Design extends Activity {
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return t;
     }
-    // Keep the text for measurement and accessibility, even while drawing the spinner.
+    // Keep the text for measurement and accessibility, even while drawing the spinner or progress ring.
     private final class ActionLabel extends TextView {
         private boolean loading;
+        private int progress = -1;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         ActionLabel() {
             super(Design.this);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(dp(2));
+            paint.setStrokeWidth(dp(2.6f));
+            trackPaint.setStyle(Paint.Style.STROKE);
+            trackPaint.setStrokeWidth(dp(2.6f));
         }
 
         @Override protected void onDraw(Canvas canvas) {
             if (!loading) { super.onDraw(canvas); return; }
             float x = getWidth()/2f, y = getHeight()/2f;
+            int color = getCurrentTextColor();
+            paint.setColor(color);
+            if (progress >= 0) {
+                float radius = Math.min(dp(11), Math.min(x, y) - dp(4));
+                trackPaint.setColor((color & 0x00ffffff) | 0x35000000);
+                canvas.drawCircle(x, y, radius, trackPaint);
+                float sweep = 360f * Math.min(100, progress) / 100f;
+                if (sweep > 0f)
+                    canvas.drawArc(x - radius, y - radius, x + radius, y + radius, -90f, sweep, false, paint);
+                return;
+            }
             float radius = Math.min(dp(9), Math.min(x, y) - dp(3));
-            paint.setColor(getCurrentTextColor());
             float angle = (android.os.SystemClock.uptimeMillis() % 900L) * .4f;
             canvas.drawArc(x-radius, y-radius, x+radius, y+radius, angle, 265, false, paint);
             if (isShown()) postInvalidateOnAnimation();
@@ -95,12 +181,18 @@ abstract class Design extends Activity {
     }
 
     TextView loading(TextView button, boolean active) {
+        return loading(button, active, -1);
+    }
+
+    TextView loading(TextView button, boolean active, int progress) {
         ActionLabel label = (ActionLabel)button;
-        if (label.loading != active) {
+        int clamped = active && progress >= 0 ? Math.min(100, progress) : -1;
+        if (label.loading != active || label.progress != clamped) {
             label.loading = active;
+            label.progress = clamped;
             label.setEnabled(!active);
             if (android.os.Build.VERSION.SDK_INT >= 30)
-                label.setStateDescription(active ? "处理中" : null);
+                label.setStateDescription(active ? (clamped >= 0 ? clamped + "%" : "处理中") : null);
             label.invalidate();
         }
         return button;
@@ -111,11 +203,11 @@ abstract class Design extends Activity {
         v.setText(s);
         v.setTextSize(14);
         v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        v.setTextColor(primary ? BG : MINT);
+        v.setTextColor(primary ? PRIMARY_TEXT : MINT);
         v.setGravity(Gravity.CENTER);
-        v.setMinHeight(dp(44));
-        pad(v, 13, 9);
-        v.setBackground(shape(primary ? MINT : INSET, 13, 0));
+        v.setMinHeight(dp(42));
+        pad(v, 14, 9);
+        v.setBackground(shape(primary ? PRIMARY_BG : INSET, 14, 0));
         click(v, callback);
         return v;
     }
@@ -166,65 +258,91 @@ abstract class Design extends Activity {
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
-        p.setStrokeWidth(1.85f);
+        p.setStrokeWidth(1.9f);
         p.setColor(color);
         switch (index) {
-            case 0:
-                c.drawArc(3,3,21,21,-50,280,false,p);
-                c.drawLine(12,2,12,11,p);
+            case 0: // Power
+                c.drawArc(4.5f, 4.5f, 19.5f, 19.5f, -52, 284, false, p);
+                c.drawLine(12, 3, 12, 11.2f, p);
                 break;
-            case 1:
-                for (int i = 0; i < 4; i++) c.drawLine(4+5*i,20,4+5*i,16-4*i,p);
+            case 1: // Globe (Nodes)
+                c.drawCircle(12, 12, 8.5f, p);
+                c.drawOval(8.3f, 3.5f, 15.7f, 20.5f, p);
+                c.drawLine(3.8f, 12, 20.2f, 12, p);
                 break;
-            case 2:
-                for (int i : new int[]{3,14}) for (int j : new int[]{3,14})
-                    c.drawRoundRect(i,j,i+7,j+7,2,2,p);
+            case 2: // Modern Bento App Grid
+                c.drawRoundRect(3.5f, 3.5f, 10.5f, 10.5f, 2.3f, 2.3f, p);
+                c.drawRoundRect(13.5f, 3.5f, 20.5f, 10.5f, 2.3f, 2.3f, p);
+                c.drawRoundRect(3.5f, 13.5f, 10.5f, 20.5f, 2.3f, 2.3f, p);
+                c.drawCircle(17f, 17f, 3.5f, p);
                 break;
-            case 3:
-                c.drawRoundRect(3,6,21,21,3,3,p);
-                c.drawLine(6,2,18,2,p);
-                c.drawLine(8,11,16,11,p);
-                c.drawLine(8,16,13,16,p);
+            case 3: { // Layers (Subscriptions)
+                Path top = new Path();
+                top.moveTo(12, 3.5f);
+                top.lineTo(20.5f, 8f);
+                top.lineTo(12, 12.5f);
+                top.lineTo(3.5f, 8f);
+                top.close();
+                c.drawPath(top, p);
+                Path mid = new Path();
+                mid.moveTo(3.5f, 12.5f);
+                mid.lineTo(12, 17f);
+                mid.lineTo(20.5f, 12.5f);
+                c.drawPath(mid, p);
+                Path bot = new Path();
+                bot.moveTo(3.5f, 16.5f);
+                bot.lineTo(12, 21f);
+                bot.lineTo(20.5f, 16.5f);
+                c.drawPath(bot, p);
                 break;
-            case 4:
+            }
+            case 4: // Check
                 if (!selected) break;
-                c.drawLine(6,12,10,16,p);
-                c.drawLine(10,16,18,7,p);
+                c.drawLine(5.5f, 12.5f, 10f, 17f, p);
+                c.drawLine(10f, 17f, 18.5f, 7.5f, p);
                 break;
-            case 5:
-                c.drawLine(9,6,15,12,p);
-                c.drawLine(15,12,9,18,p);
+            case 5: // Chevron Right
+                c.drawLine(9.5f, 6.5f, 15f, 12f, p);
+                c.drawLine(15f, 12f, 9.5f, 17.5f, p);
                 break;
-            case 6:
-                c.drawLine(12,4,12,15,p);
-                c.drawLine(8,11,12,15,p);
-                c.drawLine(16,11,12,15,p);
-                c.drawLine(5,19,19,19,p);
+            case 6: { // Download Tray (Update)
+                c.drawLine(12, 3.8f, 12, 14.5f, p);
+                c.drawLine(8.2f, 10.7f, 12, 14.5f, p);
+                c.drawLine(15.8f, 10.7f, 12, 14.5f, p);
+                Path tray = new Path();
+                tray.moveTo(4.5f, 15.5f);
+                tray.lineTo(4.5f, 17.8f);
+                tray.quadTo(4.5f, 20f, 6.7f, 20f);
+                tray.lineTo(17.3f, 20f);
+                tray.quadTo(19.5f, 20f, 19.5f, 17.8f);
+                tray.lineTo(19.5f, 15.5f);
+                c.drawPath(tray, p);
                 break;
-            case 7:
-                c.drawLine(12,19,12,5,p);
-                c.drawLine(7,10,12,5,p);
-                c.drawLine(17,10,12,5,p);
+            }
+            case 7: // Arrow Up
+                c.drawLine(12, 18.5f, 12, 5.5f, p);
+                c.drawLine(7.5f, 10f, 12, 5.5f, p);
+                c.drawLine(16.5f, 10f, 12, 5.5f, p);
                 break;
-            case 8:
-                c.drawLine(12,5,12,19,p);
-                c.drawLine(7,14,12,19,p);
-                c.drawLine(17,14,12,19,p);
+            case 8: // Arrow Down
+                c.drawLine(12, 5.5f, 12, 18.5f, p);
+                c.drawLine(7.5f, 14f, 12, 18.5f, p);
+                c.drawLine(16.5f, 14f, 12, 18.5f, p);
                 break;
-            case 9:
-                c.drawLine(6,9,12,15,p);
-                c.drawLine(12,15,18,9,p);
+            case 9: // Chevron Down
+                c.drawLine(6.5f, 9.5f, 12, 15f, p);
+                c.drawLine(12, 15f, 17.5f, 9.5f, p);
                 break;
-            case 10:
-                c.drawLine(12,5,12,19,p);
-                c.drawLine(5,12,19,12,p);
+            case 10: // Plus
+                c.drawLine(12, 5.5f, 12, 18.5f, p);
+                c.drawLine(5.5f, 12, 18.5f, 12, p);
                 break;
-            case 11:
-                c.drawLine(7,7,17,17,p);
-                c.drawLine(17,7,7,17,p);
+            case 11: // Close
+                c.drawLine(7, 7, 17, 17, p);
+                c.drawLine(17, 7, 7, 17, p);
                 break;
             case 12:
-            case 13: {
+            case 13: { // Star
                 Path star = new Path();
                 float[] pts = {12f,3.2f, 14.7f,8.8f, 20.8f,9.6f, 16.4f,13.9f, 17.5f,20.0f,
                         12f,17.0f, 6.5f,20.0f, 7.6f,13.9f, 3.2f,9.6f, 9.3f,8.8f};
@@ -238,10 +356,10 @@ abstract class Design extends Activity {
                 c.drawPath(star, p);
                 break;
             }
-            case 14:
-                c.drawCircle(12,12,8.5f,p);
-                c.drawLine(12,7.5f,12,12,p);
-                c.drawLine(12,12,15.5f,14,p);
+            case 14: // Clock
+                c.drawCircle(12, 12, 8.5f, p);
+                c.drawLine(12, 7.5f, 12, 12, p);
+                c.drawLine(12, 12, 15.5f, 14, p);
                 break;
         }
     }
@@ -254,6 +372,105 @@ abstract class Design extends Activity {
                 drawVectorIcon(c, index, color, isSelected());
             }
         };
+    }
+
+    FrameLayout iconBadge(int index, int color) {
+        FrameLayout badge = new FrameLayout(this);
+        int tint = (color & 0x00ffffff) | (LIGHT_THEME ? 0x16000000 : 0x1e000000);
+        badge.setBackground(shape(tint, 12, 0));
+        View g = glyph(index, color);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(19), dp(19));
+        lp.gravity = Gravity.CENTER;
+        badge.addView(g, lp);
+        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
+        return badge;
+    }
+
+    FrameLayout miniBadge(int index, int color) {
+        FrameLayout badge = new FrameLayout(this);
+        int tint = (color & 0x00ffffff) | (LIGHT_THEME ? 0x18000000 : 0x22000000);
+        badge.setBackground(shape(tint, 11, 0));
+        View g = glyph(index, color);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(12), dp(12));
+        lp.gravity = Gravity.CENTER;
+        badge.addView(g, lp);
+        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
+        return badge;
+    }
+
+    final class SparklineView extends View {
+        private final Paint downLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint upLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path downPath = new Path();
+        private final Path upPath = new Path();
+        private final Path areaPath = new Path();
+        private long[] down = new long[24], up = new long[24];
+        private int cursor;
+
+        SparklineView() {
+            super(Design.this);
+            downLine.setStyle(Paint.Style.STROKE);
+            downLine.setStrokeWidth(dp(2));
+            downLine.setStrokeCap(Paint.Cap.ROUND);
+            downLine.setStrokeJoin(Paint.Join.ROUND);
+            upLine.setStyle(Paint.Style.STROKE);
+            upLine.setStrokeWidth(dp(1.6f));
+            upLine.setStrokeCap(Paint.Cap.ROUND);
+            upLine.setStrokeJoin(Paint.Join.ROUND);
+            fillPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void setSamples(long[] downBuf, long[] upBuf, int pos) {
+            this.down = downBuf;
+            this.up = upBuf;
+            this.cursor = pos;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            int n = down.length;
+            long max = 65536L;
+            for (int i = 0; i < n; i++) {
+                if (down[i] > max) max = down[i];
+                if (up[i] > max) max = up[i];
+            }
+            float padTop = dp(6), padBottom = dp(4), usableH = Math.max(1f, h - padTop - padBottom);
+            downPath.reset();
+            upPath.reset();
+            areaPath.reset();
+            float step = (float) w / Math.max(1, n - 1);
+            float prevDx = 0, prevDy = h - padBottom, prevUx = 0, prevUy = h - padBottom;
+            for (int i = 0; i < n; i++) {
+                int idx = (cursor + i) % n;
+                float x = i * step;
+                float dy = padTop + usableH * (1f - Math.min(1f, (float) down[idx] / (float) max));
+                float uy = padTop + usableH * (1f - Math.min(1f, (float) up[idx] / (float) max));
+                if (i == 0) {
+                    downPath.moveTo(x, dy);
+                    upPath.moveTo(x, uy);
+                    areaPath.moveTo(x, h);
+                    areaPath.lineTo(x, dy);
+                } else {
+                    float cx = (prevDx + x) / 2f;
+                    downPath.cubicTo(cx, prevDy, cx, dy, x, dy);
+                    upPath.cubicTo(cx, prevUy, cx, uy, x, uy);
+                    areaPath.cubicTo(cx, prevDy, cx, dy, x, dy);
+                }
+                prevDx = x; prevDy = dy; prevUx = x; prevUy = uy;
+            }
+            areaPath.lineTo(w, h);
+            areaPath.close();
+            int baseMint = MINT & 0x00ffffff;
+            fillPaint.setShader(new LinearGradient(0, padTop, 0, h, baseMint | 0x33000000, baseMint, Shader.TileMode.CLAMP));
+            canvas.drawPath(areaPath, fillPaint);
+            upLine.setColor((UP_COLOR & 0x00ffffff) | 0xb8000000);
+            canvas.drawPath(upPath, upLine);
+            downLine.setColor(MINT);
+            canvas.drawPath(downPath, downLine);
+        }
     }
 
     View power(boolean online, String text, boolean busy, Runnable tap) {

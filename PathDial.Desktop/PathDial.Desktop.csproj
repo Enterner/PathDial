@@ -11,6 +11,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="PathDial.ico" />
+    <Resource Include="PathDial.png" />
+    <Resource Include="PathDial_light.png" />
     <ProjectReference Include="../PathDial.Windows/PathDial.Windows.csproj" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />

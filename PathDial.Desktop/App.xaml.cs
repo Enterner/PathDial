@@ -108,6 +108,7 @@ public partial class App : Application
                 configuration = configuration with { Proxifyre = executable };
         }
 
+        ThemeManager.Apply(configuration.Theme);
         var viewModel = new ViewModel(store, configuration, message, Dispatcher, demo);
         var startHidden = !demo && autoStarted && configuration.MinimizeToTray;
         MainWindow = new MainWindow(viewModel, demo, startHidden);
