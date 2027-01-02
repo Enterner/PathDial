@@ -19,9 +19,9 @@ public partial class MainWindow : FluentWindow
 {
     private const double PopupRowHeight = 50;
     private readonly ViewModel model;
-    private readonly DispatcherTimer refresh;
-    private readonly Forms.NotifyIcon tray;
-    private readonly Forms.ContextMenuStrip trayMenu;
+    private readonly DispatcherTimer? refresh;
+    private readonly Forms.NotifyIcon? tray;
+    private readonly Forms.ContextMenuStrip? trayMenu;
     private readonly System.Drawing.Icon? trayIcon;
     private int pollCounter;
     private bool deliberateExit;
@@ -29,7 +29,7 @@ public partial class MainWindow : FluentWindow
     private bool returnFocus;
     private long popupClosedAt;
 
-    internal MainWindow(ViewModel model, bool demo, bool startHidden = false)
+    internal MainWindow(ViewModel model, bool demo, bool startHidden = false, bool headless = false)
     {
         this.model = model;
         InitializeComponent();
@@ -51,6 +51,7 @@ public partial class MainWindow : FluentWindow
         }
         NodePopup.DataContext = model;
         NodePopup.CustomPopupPlacementCallback = PositionPopup;
+        if (headless) return;
         trayMenu = new Forms.ContextMenuStrip();
         trayMenu.Items.Add("打开 PathDial", null, (_, _) => Dispatcher.Invoke(ShowWindow));
         trayMenu.Items.Add("开启或断开代理", null, (_, _) => Dispatcher.Invoke(() =>
@@ -224,7 +225,7 @@ public partial class MainWindow : FluentWindow
                 if (!manual && notifiedVersion != latest)
                 {
                     notifiedVersion = latest;
-                    tray.ShowBalloonTip(4000, $"PathDial {latest} 可用", "可在「网络与设置 → 程序更新」一键升级。", Forms.ToolTipIcon.Info);
+                    tray?.ShowBalloonTip(4000, $"PathDial {latest} 可用", "可在「网络与设置 → 程序更新」一键升级。", Forms.ToolTipIcon.Info);
                 }
             }
             else
@@ -251,8 +252,28 @@ public partial class MainWindow : FluentWindow
     private async Task ApplyUpdateAsync()
     {
         UpdateButtons.Visibility = Visibility.Collapsed;
+        UpdateProgressPanel.Visibility = Visibility.Visible;
+        UpdateProgressBar.IsIndeterminate = true;
+        UpdateProgressBar.Value = 0;
+        UpdatePercentText.Visibility = Visibility.Collapsed;
         var token = updateLifetime.Token;
-        var progress = new Progress<string>(text => UpdateStatus.Text = text);
+        var progress = new Progress<WindowsUpdate.UpdateProgress>(update =>
+        {
+            UpdateStatus.Text = update.Status;
+            if (update.Fraction is double fraction)
+            {
+                var percent = Math.Clamp(fraction * 100.0, 0.0, 100.0);
+                UpdateProgressBar.IsIndeterminate = false;
+                UpdateProgressBar.Value = percent;
+                UpdatePercentText.Text = $"{Math.Round(percent):0}%";
+                UpdatePercentText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                UpdateProgressBar.IsIndeterminate = true;
+                UpdatePercentText.Visibility = Visibility.Collapsed;
+            }
+        });
         try
         {
             var current = Environment.ProcessPath!;
@@ -272,6 +293,8 @@ public partial class MainWindow : FluentWindow
         catch (Exception error) { UpdateStatus.Text = "更新未完成：" + error.Message; }
         finally
         {
+            UpdateProgressBar.IsIndeterminate = false;
+            UpdateProgressPanel.Visibility = Visibility.Collapsed;
             UpdateButtons.Visibility = Visibility.Visible;
             RefreshUpdateButton();
         }
@@ -282,7 +305,7 @@ public partial class MainWindow : FluentWindow
         if (deliberateExit) return;
         deliberateExit = true;
         updateLifetime.Cancel();
-        refresh.Stop();
+        refresh?.Stop();
         NodePopup.IsOpen = false;
         try { await model.DisposeAsync(); }
         catch (Exception error)
@@ -293,15 +316,32 @@ public partial class MainWindow : FluentWindow
         }
         finally
         {
-            tray.Visible = false;
-            tray.Dispose();
-            trayMenu.Dispose();
+            if (tray != null) { tray.Visible = false; tray.Dispose(); }
+            trayMenu?.Dispose();
             trayIcon?.Dispose();
             canClose = true;
             Close();
             if (update != null) ((App)Application.Current).FinishUpdate(update);
             else Application.Current.Shutdown();
         }
+    }
+
+    internal Border DetachPopupFrame()
+    {
+        var frame = PopupFrame;
+        NodePopup.Child = null;
+        return frame;
+    }
+
+    internal void ShowSampleUpdateProgress()
+    {
+        UpdateButtons.Visibility = Visibility.Collapsed;
+        UpdateProgressPanel.Visibility = Visibility.Visible;
+        UpdateProgressBar.IsIndeterminate = false;
+        UpdateProgressBar.Value = 64;
+        UpdatePercentText.Text = "64%";
+        UpdatePercentText.Visibility = Visibility.Visible;
+        UpdateStatus.Text = "正在下载 Windows 0.1.8 · 28.8 MB / 45.0 MB (64%)";
     }
 
     private async void OnEditSubscription(object sender, RoutedEventArgs args)

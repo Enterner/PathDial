@@ -15,7 +15,7 @@ public sealed class UpdateTests : IDisposable
         var hash = new string('a', 64);
         var assets = new[] { "PathDial-0.1.4-win-x64-setup.exe", "update.json",
             "PathDial-0.1.4-win-x64-from-0123456789ABCDEF.pdelta", "PathDial-0.1.4-third-party-sources.zip" }
-            .Select((name, id) => new { name, id, digest = "sha256:" + hash }).ToArray();
+            .Select((name, id) => new { name, id, size = (id + 1) * 1024L, digest = "sha256:" + hash }).ToArray();
         var data = JsonSerializer.SerializeToElement(new[] {
             new { draft = true, prerelease = false, tag_name = "v0.1.4", assets },
             new { draft = false, prerelease = true, tag_name = "v0.1.4", assets },
@@ -24,8 +24,12 @@ public sealed class UpdateTests : IDisposable
         var result = Assert.Single(WindowsUpdate.StableWindows(data));
         Assert.Equal(new Version(0, 1, 4), result.Version);
         Assert.Equal(0, result.Installer.Id);
+        Assert.Equal(1024L, result.Installer.Size);
         Assert.Equal(1, result.Manifest.Id);
         Assert.Equal(2, Assert.Single(result.Patches).Id);
+        Assert.Equal("512 B", WindowsUpdate.FormatSize(512));
+        Assert.Equal("1.5 KB", WindowsUpdate.FormatSize(1536));
+        Assert.Equal("2.5 MB", WindowsUpdate.FormatSize(2621440));
     }
 
     [Fact]

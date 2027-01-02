@@ -74,7 +74,7 @@ final class MemberList extends LinearLayout {
             Runnable bind = () -> {
                 JSONObject member = members.get(index);
                 String name = member.optString("name");
-                title.setText(name);
+                title.setText(dial.displayNodeName(name));
                 if (source != null) source.setText(dial.profileName(member.optString("subId")));
                 if (grip != null) grip.setContentDescription("拖动排序 " + name);
                 remove.setContentDescription("移除 " + name);

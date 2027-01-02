@@ -14,12 +14,20 @@ public abstract class Bindable : INotifyPropertyChanged
     protected void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
 }
 
-public sealed class NodeRow(Node node, string? groupId = null, string? subtitle = null) : Bindable
+public sealed class NodeRow(Node node, string? groupId = null, string? subtitle = null, bool compact = false) : Bindable
 {
     public Node Node { get; } = node;
     public string? GroupId { get; } = groupId;
     public bool IsGroup => GroupId is not null;
     public string Name => Node.Name;
+    private bool compactName = compact;
+    public string DisplayName => IsGroup ? Node.Name : Settings.FormatNodeName(Node.Name, compactName);
+    internal void SetCompact(bool value)
+    {
+        if (compactName == value) return;
+        compactName = value;
+        Changed(nameof(DisplayName));
+    }
     public string Protocol => subtitle ?? (Node.Provider is null ? Node.Protocol : $"{Node.Protocol} · {Node.Provider}");
     private bool favorite;
     public bool Favorite
@@ -43,7 +51,7 @@ public sealed class NodeRow(Node node, string? groupId = null, string? subtitle 
     }
     private bool selected;
     private bool testing;
-    private string delay = "未测速";
+    private string delay = "测速";
 
     public bool Selected
     {
@@ -234,7 +242,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         this.store = store;
         this.dispatcher = dispatcher;
         this.demo = demo;
-        settings = initial;
+        settings = initial.Mode == EngineMode.ProxiFyre ? initial : initial with { Mode = EngineMode.ProxiFyre };
         status = message;
         platform = new(store);
         session = new(platform);
@@ -277,7 +285,8 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         {
             nodes = Enumerable.Range(1, 1000).Select(index => new NodeRow(new(index == 2
                 ? "区域 02 · 备用中转节点 · 超长节点名称用于检查窗口缩放时的显示效果 · 节点二"
-                : $"区域 {index:D3} · 演示节点", index % 2 == 0 ? "Shadowsocks" : "VLESS"))).ToArray();
+                : $"区域 {index:D3} · 演示节点", index % 2 == 0 ? "Shadowsocks" : "VLESS"),
+                compact: settings.CompactNodeNames)).ToArray();
             foreach (var row in nodes) rows.Add(row.Name, row);
             settings = settings with { Node = nodes[0].Name };
             Filter();
@@ -369,10 +378,10 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             if (ActiveGroupId.Length > 0 && settings.ActiveGroups.FirstOrDefault(g => g.Id == ActiveGroupId) is { } group)
             {
                 if (!demo && session.GroupStatuses.TryGetValue(group.Id, out var st) && st.ActiveNodeName.Length > 0)
-                    return $"{group.Name} → {st.ActiveNodeName}";
+                    return $"{group.Name} → {Settings.FormatNodeName(st.ActiveNodeName, settings.CompactNodeNames)}";
                 return group.Name;
             }
-            return SelectedRow?.Name ?? EmptyNodesMessage;
+            return SelectedRow?.DisplayName ?? EmptyNodesMessage;
         }
     }
     public string EmptyNodesMessage => settings.Subscription is null ? "在「网络与设置」中添加订阅" :
@@ -395,13 +404,14 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public bool IsBlocked => session.State == SessionState.Blocked;
     public bool CanConfigure => !closing && !busy && !IsActive;
     public bool CanManageSubscriptions => !closing && !busy;
-    public string AppHint => Mode == EngineMode.Launch && IsActive
-        ? "代理启动模式下，请先断开再调整应用或预设。需要随时开关应用时，可使用 ProxiFyre。"
-        : "新应用默认关闭。关闭代理会保留应用和线路设置，未指定线路时跟随全局。";
-    public bool CanEditApps => !closing && !busy && (!IsActive || Mode != EngineMode.Launch);
+    public string AppHint => "新应用默认关闭。关闭代理会保留应用和线路设置，未指定线路时跟随全局。";
+    public bool CanEditApps => !closing && !busy;
     public bool HasNoSubscriptions => settings.Subscription is null;
     public bool LinkOnline => linkOnline;
     private DateTime nextRestore;
+    private bool subnetApplied;
+    private DateTime nextSubnetRestore;
+    private bool SubnetRestorePending => !demo && !subnetApplied && settings.SubnetRules.Any(rule => rule.Enabled);
     private bool RestorePending => !demo && settings.ProxyActive && !IsActive && settings.Subscription is not null;
     public bool CanProbe => !closing && !busy && !IsBlocked && LinkOnline;
     public string PowerLabel => IsActive ? "断开代理" : RestorePending ? "取消恢复" : "开启代理";
@@ -570,6 +580,18 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public bool AutoRecover { get => settings.AutoRecoverEgress; set => SavePreference(settings with { AutoRecoverEgress = value }); }
     public bool NotifyDrop { get => settings.NotifyEgressDrop; set => SavePreference(settings with { NotifyEgressDrop = value }); }
     public bool MinimizeToTray { get => settings.MinimizeToTray; set => SavePreference(settings with { MinimizeToTray = value }); }
+    public bool CompactNodeNames
+    {
+        get => settings.CompactNodeNames;
+        set
+        {
+            SavePreference(settings with { CompactNodeNames = value });
+            foreach (var row in nodes) row.SetCompact(settings.CompactNodeNames);
+            Changed(nameof(NodeLabel));
+            SyncStrategyGroupRows();
+            RebuildDropdownItems();
+        }
+    }
 
     private void SavePreference(Settings next, [CallerMemberName] string? name = null)
     {
@@ -583,21 +605,28 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         var discovery = DiscoverAdaptersAsync(token);
         var load = !demo && !RestorePending && settings.Subscription is not null ? LoadAsync(settings, token) : Task.CompletedTask;
         await Task.WhenAll(discovery, RefreshDiagnosticsAsync(token), load);
-        if (!demo && settings.SubnetActive && settings.SubnetRules.Any(rule => rule.Enabled))
-        {
-            try
-            {
-                SubnetStatus = await subnets.ApplyAsync(settings.SubnetRules, token);
-                Status = SubnetStatus;
-            }
-            catch (PathDialException error)
-            {
-                SubnetStatus = "自动恢复网段规则失败：" + error.Message;
-                Status = SubnetStatus;
-            }
-        }
+        if (!demo && settings.SubnetRules.Any(rule => rule.Enabled))
+            await RestoreSubnetAsync(token);
         if (RestorePending) await RestoreProxyAsync(token);
     });
+
+    private async Task RestoreSubnetAsync(CancellationToken token)
+    {
+        try
+        {
+            SubnetStatus = await subnets.ApplyAsync(settings.SubnetRules, token);
+            subnetApplied = true;
+            if (!settings.SubnetActive) Persist(settings with { SubnetActive = true });
+            Status = SubnetStatus;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            subnetApplied = false;
+            nextSubnetRestore = DateTime.UtcNow.AddSeconds(15);
+            SubnetStatus = $"自动恢复网段规则失败，15 秒后重试。{Message(error)}";
+            Status = SubnetStatus;
+        }
+    }
 
     private async Task RestoreProxyAsync(CancellationToken token)
     {
@@ -1016,6 +1045,11 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     internal void Poll()
     {
         if (closing || busy || ticking) return;
+        if (SubnetRestorePending && !testing && DateTime.UtcNow >= nextSubnetRestore)
+        {
+            _ = RunAsync(RestoreSubnetAsync, subnetOperation: true, tag: "apply-subnet");
+            return;
+        }
         if (RestorePending && LinkOnline && !testing && DateTime.UtcNow >= nextRestore)
         {
             _ = RunAsync(RestoreProxyAsync, tag: "toggle");
@@ -1170,22 +1204,40 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         }
     }
 
-    internal Task SaveRuleAsync(RuleRow? edit, SubnetRule? rule) => RunAsync(_ =>
+    internal Task SaveRuleAsync(RuleRow? edit, SubnetRule? rule) => RunAsync(async token =>
     {
         var next = settings.SubnetRules.Where(item => edit is null || item.Id != edit.Rule.Id).ToList();
         if (rule is not null)
         {
             if (string.IsNullOrWhiteSpace(rule.Interface)) throw new PathDialException("请选择网卡。");
             rule = rule with { Subnet = SubnetRule.Normalize(rule.Subnet) };
-            next.Add(rule);
+            var index = edit is null ? -1 : Rules.IndexOf(edit);
+            if (index < 0) next.Add(rule);
+            else next.Insert(index, rule);
         }
-        Persist(settings with { SubnetRules = next });
+        var hasEnabled = next.Any(item => item.Enabled);
+        if (demo)
+        {
+            subnetApplied = hasEnabled;
+            SubnetStatus = hasEnabled ? $"已应用 {next.Count(item => item.Enabled)} 条演示网段规则。" : "已关闭所有网段规则。";
+        }
+        else if (hasEnabled)
+        {
+            SubnetStatus = await subnets.ApplyAsync(next, token);
+            subnetApplied = true;
+        }
+        else
+        {
+            await subnets.ClearAsync(token);
+            subnetApplied = false;
+            SubnetStatus = "已释放所有网段规则。";
+        }
+        Persist(settings with { SubnetRules = next, SubnetActive = hasEnabled });
         if (edit is not null && rule is not null) edit.Set(rule);
         else if (edit is not null) Rules.Remove(edit);
         else if (rule is not null) Rules.Add(new(rule, ToggleRule));
-        SubnetStatus = "规则有改动。点击「应用规则」使它们生效。";
-        return Task.CompletedTask;
-    }, subnetOperation: true);
+        Status = SubnetStatus;
+    }, subnetOperation: true, tag: "apply-subnet");
 
     private void ToggleRule(RuleRow row, bool chosen)
     {
@@ -1218,7 +1270,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         rows.Clear();
         var scope = FavoriteScope;
         var favorites = settings.FavoriteNodes.Where(f => f.SubscriptionId == scope).Select(f => f.NodeName).ToHashSet();
-        nodes = session.Nodes.Select(node => new NodeRow(node) { Favorite = favorites.Contains(node.Name) }).ToArray();
+        nodes = session.Nodes.Select(node => new NodeRow(node, compact: settings.CompactNodeNames) { Favorite = favorites.Contains(node.Name) }).ToArray();
         foreach (var row in nodes) rows.Add(row.Name, row);
         Changed(nameof(Nodes));
         Filter();
@@ -1255,7 +1307,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         {
             var subTitle = SubscriptionTitle(st.ActiveSubscriptionId);
             var delayText = st.Delay is int ms ? $" · {ms} ms" : "";
-            return $"{baseInfo} · 当前：{subTitle} / {st.ActiveNodeName}{delayText}";
+            return $"{baseInfo} · 当前：{subTitle} / {Settings.FormatNodeName(st.ActiveNodeName, settings.CompactNodeNames)}{delayText}";
         }
         return baseInfo + (group.Members.Count == 0 ? " · 请添加节点" : " · 待探活");
     }
@@ -1326,7 +1378,7 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
             nameof(HasNodes), nameof(NodeLabel), nameof(CurrentDelay), nameof(EmptyNodesMessage), nameof(SubscriptionStatus),
             nameof(MihomoPath), nameof(ProxiFyrePath), nameof(ProbeUrl),
             nameof(ConnectionCount), nameof(Upload), nameof(Download), nameof(AutoRecover), nameof(NotifyDrop),
-            nameof(MinimizeToTray), nameof(AutoStartEnabled), nameof(AutoStartElsewhere), nameof(CanToggleAutoStart),
+            nameof(MinimizeToTray), nameof(CompactNodeNames), nameof(AutoStartEnabled), nameof(AutoStartElsewhere), nameof(CanToggleAutoStart),
             nameof(IsToggling), nameof(IsRecovering), nameof(IsTestingOne), nameof(IsTestingAll),
             nameof(IsApplyingSubnet), nameof(IsClearingSubnet), nameof(IsRefreshingAdapters), nameof(IsCheckingDiagnostics),
             nameof(IsAddingSubscription), nameof(IsImportingSubscription), nameof(IsSavingGroup), nameof(IsImportingGroup) }) Changed(property);

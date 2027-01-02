@@ -202,7 +202,20 @@ public sealed record Settings
     public bool AutoRecoverEgress { get; init; }
     public bool NotifyEgressDrop { get; init; } = true;
     public bool MinimizeToTray { get; init; } = true;
+    public bool CompactNodeNames { get; init; }
     public bool ProxyActive { get; init; }
+
+    public static string FormatNodeName(string raw, bool compact)
+    {
+        if (string.IsNullOrEmpty(raw) || !compact) return raw ?? "";
+        var text = raw.Trim();
+        if (text.Length == 0) return raw;
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"\s*[\(\[（【\{][^\)\]）】\}]*[\)\]）】\}]", "");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"\s*(?:[|｜·•/]|(?:\s[-—–_]+\s)).*$", "");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"(?:\s+|(?<=\d))(?:推荐|优选|高速|低延迟|稳定|解锁|原生|家宽|专线|直连|中转|备用|免费|VIP|Pro|Plus|IPLC|IEPL|BGP|CN2|GIA|\d+(?:\.\d+)?[xX倍]|[xX]\d+(?:\.\d+)?).*$", "");
+        text = text.Trim();
+        return text.Length == 0 ? raw : text;
+    }
     public bool SubnetActive { get; init; }
     public IReadOnlyList<AppProfile> Apps { get; init; } = [];
     public IReadOnlyList<AppPreset> Presets { get; init; } = [];

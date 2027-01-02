@@ -7,6 +7,8 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.VpnService;
 import android.os.*;
+import android.view.View;
+import android.widget.RemoteViews;
 import java.io.*;
 import java.nio.file.Files;
 import java.util.Set;
@@ -72,20 +74,38 @@ public final class Tunnel extends VpnService {
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, Tunnel.class).setAction(STOP),
                 PendingIntent.FLAG_IMMUTABLE);
         String label = dial.activeDisplayLabel();
-        String title = dial.connected() ? "PathDial · " + label : "PathDial 正在启动";
+        boolean connected = dial.connected();
+        String title = connected ? "PathDial · " + label : "PathDial 正在启动";
         String body;
-        if (dial.connected()) {
+        RemoteViews views = new RemoteViews(getPackageName(), R.layout.notification_tunnel);
+        views.setTextViewText(R.id.notif_title, connected ? label : "PathDial 正在启动");
+        if (connected) {
             Integer ms = dial.activeDelay();
             String delayText = ms == null ? "延迟 --" : ms == 0 ? "测速中" : ms < 0 ? "超时" : ms + " ms";
-            String speedText = "↓ " + Dial.formatSpeed(dial.downSpeed) + "  ↑ " + Dial.formatSpeed(dial.upSpeed);
+            String downText = Dial.formatSpeed(dial.downSpeed);
+            String upText = Dial.formatSpeed(dial.upSpeed);
             String totalText = "总计 " + Dial.formatBytes(dial.txBytes + dial.rxBytes);
-            body = speedText + " · " + totalText + " · " + delayText;
+            body = "下载 " + downText + " · 上传 " + upText + " · " + totalText + " · " + delayText;
+            views.setViewVisibility(R.id.notif_delay, View.VISIBLE);
+            views.setTextViewText(R.id.notif_delay, delayText);
+            views.setViewVisibility(R.id.notif_metrics, View.VISIBLE);
+            views.setViewVisibility(R.id.notif_starting, View.GONE);
+            views.setTextViewText(R.id.notif_down, downText);
+            views.setTextViewText(R.id.notif_up, upText);
+            views.setTextViewText(R.id.notif_total, totalText);
         } else {
             body = dial.presetName() + " · " + label;
+            views.setViewVisibility(R.id.notif_delay, View.GONE);
+            views.setViewVisibility(R.id.notif_metrics, View.GONE);
+            views.setViewVisibility(R.id.notif_starting, View.VISIBLE);
+            views.setTextViewText(R.id.notif_starting, body);
         }
         return new Notification.Builder(this, CHANNEL).setContentIntent(open)
                 .setSmallIcon(R.drawable.notification).setContentTitle(title)
                 .setContentText(body)
+                .setStyle(new Notification.DecoratedCustomViewStyle())
+                .setCustomContentView(views)
+                .setCustomBigContentView(views)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true).setOnlyAlertOnce(true)
                 .addAction(new Notification.Action.Builder(null, "断开", stop).build()).build();
     }

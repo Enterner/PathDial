@@ -51,6 +51,11 @@ final class Core implements AutoCloseable {
         Problem(String message) { super(message); }
     }
 
+    private static final class HttpStatusException extends IOException {
+        final int code;
+        HttpStatusException(int code) { super("HTTP " + code); this.code = code; }
+    }
+
     static byte[] read(InputStream input) throws IOException {
         if (input == null) throw new Problem("无法打开文件");
         try (InputStream in = input; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -520,7 +525,7 @@ final class Core implements AutoCloseable {
             } else if (delete) http.setRequestMethod("DELETE");
             int code = http.getResponseCode();
             if (code == 204) return new JSONObject();
-            if (code != 200) throw new IOException("HTTP " + code);
+            if (code != 200) throw new HttpStatusException(code);
             return new JSONObject(new String(read(http.getInputStream()), UTF_8));
         } finally { http.disconnect(); }
     }
@@ -593,15 +598,15 @@ final class Core implements AutoCloseable {
     int delay(String name, String probeUrl) {
         try {
             String encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20");
-            String query = "?timeout=5000&url=" + URLEncoder.encode(probeUrl, "UTF-8");
-            String prov = providerForWire(name);
+            String query = "?timeout=3000&url=" + URLEncoder.encode(probeUrl, "UTF-8");
             try {
-                return request("/providers/proxies/" + prov + "/" + encoded + "/healthcheck" + query, null, 7000).getInt("delay");
-            } catch (Exception fallback) {
-                return request("/proxies/" + encoded + "/delay" + query, null, 7000).getInt("delay");
+                return request("/proxies/" + encoded + "/delay" + query, null, 4000).getInt("delay");
+            } catch (HttpStatusException status) {
+                if (status.code != 404) return -1;
+                String prov = providerForWire(name);
+                return request("/providers/proxies/" + prov + "/" + encoded + "/healthcheck" + query, null, 4000).getInt("delay");
             }
         } catch (Exception e) {
-            android.util.Log.w("PathDial", "Delay test failed: " + e.getClass().getSimpleName());
             return -1;
         }
     }

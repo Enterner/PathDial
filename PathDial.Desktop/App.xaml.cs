@@ -13,6 +13,12 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.Length >= 2 && string.Equals(e.Args[0], "--snapshot", StringComparison.OrdinalIgnoreCase))
+        {
+            try { SnapshotPreview.Run(e.Args[1]); Shutdown(0); }
+            catch (Exception error) { Console.Error.WriteLine(error); Shutdown(1); }
+            return;
+        }
         if (WindowsUpdate.IsInstalled && e.Args is ["--migrate-startup" or "--remove-startup"])
         {
             try

@@ -1,0 +1,8 @@
+<resources>
+    <color name="notif_title">#111827</color>
+    <color name="notif_text">#4B5563</color>
+    <color name="notif_down">#0D9488</color>
+    <color name="notif_up">#7C3AED</color>
+    <color name="notif_badge_bg">#160D9488</color>
+    <color name="notif_badge_text">#0F766E</color>
+</resources>

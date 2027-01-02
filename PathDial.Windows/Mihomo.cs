@@ -773,10 +773,10 @@ internal sealed class Mihomo : IKernel
 
     public async Task<int?> ProbeAsync(Node node, CancellationToken cancellation)
     {
-        var query = "?url=" + Uri.EscapeDataString(probeTarget.AbsoluteUri) + "&timeout=5000";
+        var query = "?url=" + Uri.EscapeDataString(probeTarget.AbsoluteUri) + "&timeout=3500";
         var path = "/proxies/" + Uri.EscapeDataString(node.WireName) + "/delay";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(TimeSpan.FromSeconds(7));
+        timeout.CancelAfter(TimeSpan.FromSeconds(4.5));
         try
         {
             JsonElement result;

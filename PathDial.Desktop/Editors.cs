@@ -302,44 +302,76 @@ internal static class Editors
         Func<string, string> subTitle)
     {
         var (dialog, panel) = Make(owner, "跨订阅选择节点", 560);
+        var chosen = BuildCrossSubNodePickerPanel(panel, profiles, allNodes, existing, subTitle);
+        AddButtons(dialog, panel, () => true);
+        return dialog.ShowDialog() == true ? chosen.Where(m => !existing.Contains(m)).ToList() : null;
+    }
+
+    internal static HashSet<StrategyMember> BuildCrossSubNodePickerPanel(
+        Panel panel,
+        IReadOnlyList<SubscriptionProfile> profiles,
+        IReadOnlyList<Node> allNodes,
+        IReadOnlyList<StrategyMember> existing,
+        Func<string, string> subTitle)
+    {
         var subChoices = new List<Choice> { new("", "全部订阅") };
         foreach (var p in profiles) subChoices.Add(new(p.EffectiveId, subTitle(p.EffectiveId)));
         var subFilter = Select(panel, "按订阅筛选", subChoices, "");
         var search = Field(panel, "搜索节点", "");
 
         var chosen = new HashSet<StrategyMember>(existing);
+        var currentFiltered = Array.Empty<Node>();
+        var toolbar = new DockPanel { Margin = new(0, 10, 0, 0) };
+        var clearAllBtn = new Button { Content = "取消全选", Padding = new(10, 4, 10, 4), MinHeight = 30 };
+        var selectAllBtn = new Button { Content = "全选当前", Padding = new(10, 4, 10, 4), MinHeight = 30, Margin = new(0, 0, 6, 0) };
+        var countText = new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)Application.Current.FindResource("Muted"),
+            FontSize = 12
+        };
+        DockPanel.SetDock(clearAllBtn, Dock.Right);
+        DockPanel.SetDock(selectAllBtn, Dock.Right);
+        toolbar.Children.Add(clearAllBtn);
+        toolbar.Children.Add(selectAllBtn);
+        toolbar.Children.Add(countText);
+        panel.Children.Add(toolbar);
+
         var listPanel = new StackPanel();
         var scroll = new ScrollViewer
         {
-            Height = 300,
-            Margin = new(0, 10, 0, 0),
+            Height = 280,
+            Margin = new(0, 8, 0, 0),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Background = (Brush)owner.FindResource("Field"),
+            Background = (Brush)Application.Current.FindResource("Field"),
             Padding = new(6),
             Content = listPanel
         };
         panel.Children.Add(scroll);
+
+        void UpdateCount() => countText.Text = $"已选 {chosen.Count} 个 · 当前显示 {currentFiltered.Length} 个";
 
         void RenderList()
         {
             listPanel.Children.Clear();
             var selectedSub = (string?)subFilter.SelectedValue ?? "";
             var term = search.Text.Trim();
-            var filtered = allNodes.Where(n =>
+            currentFiltered = allNodes.Where(n =>
                 (selectedSub.Length == 0 || n.SubscriptionId == selectedSub) &&
                 (term.Length == 0 || n.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                  n.Protocol.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
-            if (filtered.Length == 0)
+            UpdateCount();
+            if (currentFiltered.Length == 0)
             {
                 listPanel.Children.Add(new TextBlock
                 {
                     Text = "没有匹配的可用节点（请先在「网络与设置」中加载订阅）。",
-                    Foreground = (Brush)owner.FindResource("Muted"),
+                    Foreground = (Brush)Application.Current.FindResource("Muted"),
                     Margin = new(8, 16, 8, 8)
                 });
                 return;
             }
-            foreach (var node in filtered)
+            foreach (var node in currentFiltered)
             {
                 var member = new StrategyMember(node.SubscriptionId, node.Name);
                 var cb = new CheckBox
@@ -348,18 +380,27 @@ internal static class Editors
                     IsChecked = chosen.Contains(member),
                     Margin = new(4, 5, 4, 5)
                 };
-                cb.Checked += (_, _) => chosen.Add(member);
-                cb.Unchecked += (_, _) => chosen.Remove(member);
+                cb.Checked += (_, _) => { chosen.Add(member); UpdateCount(); };
+                cb.Unchecked += (_, _) => { chosen.Remove(member); UpdateCount(); };
                 listPanel.Children.Add(cb);
             }
         }
 
+        selectAllBtn.Click += (_, _) =>
+        {
+            foreach (var node in currentFiltered) chosen.Add(new(node.SubscriptionId, node.Name));
+            RenderList();
+        };
+        clearAllBtn.Click += (_, _) =>
+        {
+            foreach (var node in currentFiltered) chosen.Remove(new(node.SubscriptionId, node.Name));
+            RenderList();
+        };
+
         subFilter.SelectionChanged += (_, _) => RenderList();
         search.TextChanged += (_, _) => RenderList();
         RenderList();
-
-        AddButtons(dialog, panel, () => true);
-        return dialog.ShowDialog() == true ? chosen.Where(m => !existing.Contains(m)).ToList() : null;
+        return chosen;
     }
 
     internal static StrategyGroup? ImportStrategyGroup(Window owner, IReadOnlyList<(string PresetName, StrategyGroup Group)> candidates)

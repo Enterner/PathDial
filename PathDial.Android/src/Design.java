@@ -151,6 +151,8 @@ abstract class Design extends Activity {
                 drawVectorIcon(canvas, index, color, true);
                 canvas.restore();
             }
+            @Override public int getIntrinsicWidth() { return size; }
+            @Override public int getIntrinsicHeight() { return size; }
             @Override public void setAlpha(int alpha) {}
             @Override public void setColorFilter(ColorFilter colorFilter) {}
             @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }

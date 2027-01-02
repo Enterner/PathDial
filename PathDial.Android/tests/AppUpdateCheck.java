@@ -40,6 +40,16 @@ public final class AppUpdateCheck {
         } finally {
             temp.delete();
         }
+        if (!"512 B".equals(AppUpdate.formatSize(512))
+                || !"1.5 KB".equals(AppUpdate.formatSize(1536))
+                || !"2.5 MB".equals(AppUpdate.formatSize(2621440)))
+            throw new AssertionError("formatSize mismatch");
+        if (!"新加坡 01".equals(Dial.formatNodeName("新加坡 01 | 推荐", true))
+                || !"新加坡 01".equals(Dial.formatNodeName("新加坡 01 (推荐)", true))
+                || !"新加坡01".equals(Dial.formatNodeName("新加坡01 推荐", true))
+                || !"香港 02".equals(Dial.formatNodeName("香港 02 【高速】", true))
+                || !"新加坡 01 | 推荐".equals(Dial.formatNodeName("新加坡 01 | 推荐", false)))
+            throw new AssertionError("formatNodeName mismatch");
         System.out.println("Android update checks passed");
     }
 }

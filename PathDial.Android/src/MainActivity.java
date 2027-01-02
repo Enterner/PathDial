@@ -23,8 +23,12 @@ public final class MainActivity extends Design implements Dial.Listener {
     private static final int VPN = 1, DOCUMENT = 2, NOTIFY = 3, INSTALL_PERM = 4;
     private Dial dial;
     private LinearLayout root, content;
-    private TextView clock, up, down, testButton, presetButton, nodeDelay, nodeTitle, headline, updateSummaryView, updateButton;
+    private TextView clock, up, down, testButton, presetButton, nodeDelay, nodeTitle, headline, updateSummaryView, updateButton, updatePercentView;
+    private LinearLayout updateProgressBox, updateProgressTrackRow;
+    private View updateProgressFill, updateProgressRest;
+    private ProgressBar updateIndeterminateBar;
     private boolean pendingInstall;
+    private Runnable quickNodeRefresh;
     private LinearLayout strategyHeader;
     private ListView list;
     private Rows rows;
@@ -171,6 +175,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             if (nodeDelay != null) showActiveLatency(nodeDelay);
             refreshUpdateRow();
         }
+        if (quickNodeRefresh != null) quickNodeRefresh.run();
         updateProgress();
     }
 
@@ -183,6 +188,33 @@ public final class MainActivity extends Design implements Dial.Listener {
             updateButton.setTextColor(hasUpdate ? BG : MINT);
             updateButton.setBackground(shape(hasUpdate ? MINT : INSET, 13, 0));
             loading(updateButton, dial.checkingUpdate || dial.downloadingUpdate);
+        }
+        if (updateProgressBox != null) {
+            if (!dial.downloadingUpdate) {
+                updateProgressBox.setVisibility(View.GONE);
+            } else {
+                updateProgressBox.setVisibility(View.VISIBLE);
+                int pct = dial.updatePercent;
+                boolean determinate = pct >= 0;
+                if (updateProgressTrackRow != null)
+                    updateProgressTrackRow.setVisibility(determinate ? View.VISIBLE : View.GONE);
+                if (updateIndeterminateBar != null)
+                    updateIndeterminateBar.setVisibility(determinate ? View.GONE : View.VISIBLE);
+                if (determinate) {
+                    float ratio = Math.min(1f, Math.max(0f, pct / 100f));
+                    if (updateProgressFill != null) {
+                        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) updateProgressFill.getLayoutParams();
+                        lp.weight = ratio;
+                        updateProgressFill.setLayoutParams(lp);
+                    }
+                    if (updateProgressRest != null) {
+                        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) updateProgressRest.getLayoutParams();
+                        lp.weight = Math.max(0f, 1f - ratio);
+                        updateProgressRest.setLayoutParams(lp);
+                    }
+                    if (updatePercentView != null) updatePercentView.setText(pct + "%");
+                }
+            }
         }
     }
 
@@ -211,7 +243,10 @@ public final class MainActivity extends Design implements Dial.Listener {
         subscriptionsScroll = null;
         root.removeAllViews();
         connectionsButton = null;
-        clock = nodeDelay = nodeTitle = testButton = presetButton = updateSummaryView = updateButton = null;
+        clock = nodeDelay = nodeTitle = testButton = presetButton = updateSummaryView = updateButton = updatePercentView = null;
+        updateProgressBox = updateProgressTrackRow = null;
+        updateProgressFill = updateProgressRest = null;
+        updateIndeterminateBar = null;
         strategyHeader = null;
         rows = null;
         list = null;
@@ -231,7 +266,7 @@ public final class MainActivity extends Design implements Dial.Listener {
         LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(20), dp(20));
         progressParams.rightMargin = dp(10);
         top.addView(activityProgress, progressParams);
-        if (tab == 0) top.addView(action("诊断", false, this::diagnostics));
+        if (tab == 0) top.addView(action("设置", false, this::openSettings));
         if (tab == 1) {
             testButton = action(testText(), false, this::testVisible);
             top.addView(testButton);
@@ -339,10 +374,10 @@ public final class MainActivity extends Design implements Dial.Listener {
         add(content, hero, 5);
 
         LinearLayout node = dashboardRow(1, "当前节点", noNode ? "尚未选择" : dial.activeDisplayLabel(),
-                () -> go(noNode ? 3 : 1));
+                () -> { if (noNode) go(3); else openQuickNodeSwitcher(); });
         nodeTitle = (TextView) ((LinearLayout) node.getChildAt(2)).getChildAt(1);
         if (!noNode) {
-            nodeDelay = action("", false, () -> {
+            nodeDelay = latencyLabel(() -> {
                 if (!dial.selectedGroupId().isEmpty()) dial.pollGroupHits();
                 else dial.testNode(dial.node());
             });
@@ -367,10 +402,45 @@ public final class MainActivity extends Design implements Dial.Listener {
         AppUpdate.Release release = dial.availableUpdate;
         boolean hasUpdate = release != null;
         boolean updateBusy = dial.checkingUpdate || dial.downloadingUpdate;
-        LinearLayout updateRow = dashboardRow(6, "程序更新", dial.updateSummary(), this::onUpdateAction);
-        updateSummaryView = (TextView) ((LinearLayout) updateRow.getChildAt(2)).getChildAt(1);
+        LinearLayout updateCard = card(false, false);
+        pad(updateCard, 15, 11);
+        LinearLayout updateTop = box(true);
+        updateTop.addView(glyph(6, MINT), dp(23), dp(23));
+        gap(updateTop, 14);
+        LinearLayout updateDetail = box(false);
+        add(updateDetail, label("程序更新", 12, SUB, false), 0);
+        updateSummaryView = line(dial.updateSummary(), 16, TEXT, true);
+        add(updateDetail, updateSummaryView, 4);
+        flex(updateTop, updateDetail);
+        gap(updateTop, 9);
         updateButton = loading(action(hasUpdate ? "更新到 " + release.version : "检查更新", hasUpdate, this::onUpdateAction), updateBusy);
-        updateRow.addView(updateButton);
+        updateTop.addView(updateButton);
+        add(updateCard, updateTop, 0);
+
+        updateProgressBox = box(false);
+        updateProgressTrackRow = box(true);
+        LinearLayout updateTrack = box(true);
+        updateTrack.setBackground(shape(INSET, 4, 0));
+        updateProgressFill = new View(this);
+        updateProgressFill.setBackground(shape(MINT, 4, 0));
+        updateProgressRest = new View(this);
+        updateTrack.addView(updateProgressFill, new LinearLayout.LayoutParams(0, dp(6), 0f));
+        updateTrack.addView(updateProgressRest, new LinearLayout.LayoutParams(0, dp(6), 1f));
+        flex(updateProgressTrackRow, updateTrack);
+        gap(updateProgressTrackRow, 10);
+        updatePercentView = label("0%", 12, MINT, true);
+        updateProgressTrackRow.addView(updatePercentView);
+        add(updateProgressBox, updateProgressTrackRow, 0);
+
+        updateIndeterminateBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        updateIndeterminateBar.setIndeterminate(true);
+        updateIndeterminateBar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(MINT));
+        add(updateProgressBox, updateIndeterminateBar, 0);
+        add(updateCard, updateProgressBox, 10);
+
+        click(updateCard, this::onUpdateAction);
+        add(content, updateCard, 10);
+        refreshUpdateRow();
     }
 
     private void onUpdateAction() {
@@ -418,6 +488,191 @@ public final class MainActivity extends Design implements Dial.Listener {
                 .setPositiveButton("刷新", (d, w) -> showConnections()).setNegativeButton("关闭", null).show();
         });
         updateProgress();
+    }
+
+    private void openSettings() {
+        LinearLayout body = box(false);
+        pad(body, 20, 10);
+
+        LinearLayout compactRow = card(true, false);
+        pad(compactRow, 14, 12);
+        LinearLayout compactInfo = box(false);
+        add(compactInfo, label("精简节点名称", 15, TEXT, true), 0);
+        add(compactInfo, label("隐藏推荐、倍率等后缀", 12, SUB, false), 3);
+        flex(compactRow, compactInfo);
+        gap(compactRow, 10);
+        Switch compactSwitch = new Switch(this);
+        compactSwitch.setChecked(dial.compactNodeNames());
+        compactSwitch.setOnCheckedChangeListener((v, checked) -> dial.setCompactNodeNames(checked));
+        compactRow.addView(compactSwitch);
+        click(compactRow, () -> compactSwitch.setChecked(!compactSwitch.isChecked()));
+        add(body, compactRow, 4);
+
+        String[] probeLabels = {"Google 静态资源", "Cloudflare", "Google"};
+        TextView probeBtn = action("测速地址 · " + probeLabels[dial.probeIndex()], false, null);
+        click(probeBtn, () -> new AlertDialog.Builder(this)
+                .setTitle("测速地址")
+                .setSingleChoiceItems(probeLabels, dial.probeIndex(), (choice, index) -> {
+                    choice.dismiss();
+                    if (index != dial.probeIndex()) {
+                        dial.changeProbe(index);
+                        probeBtn.setText("测速地址 · " + probeLabels[index]);
+                    }
+                }).show());
+        add(body, probeBtn, 12);
+
+        TextView diagBtn = action("连接诊断", false, this::diagnostics);
+        add(body, diagBtn, 10);
+
+        new AlertDialog.Builder(this)
+                .setTitle("设置")
+                .setView(body)
+                .setPositiveButton("完成", null)
+                .show();
+    }
+
+    private void openQuickNodeSwitcher() {
+        LinearLayout body = box(false);
+        pad(body, 14, 8);
+        EditText query = input("搜索节点或协议");
+        add(body, query, 0);
+
+        List<String[]> items = new ArrayList<>();
+        ListView pickerList = new ListView(this);
+        pickerList.setDivider(null);
+        pickerList.setVerticalScrollBarEnabled(false);
+        pickerList.setSelector(new ColorDrawable(0));
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        BaseAdapter adapter = new BaseAdapter() {
+            public int getCount() { return Math.max(1, items.size()); }
+            public String[] getItem(int i) { return items.isEmpty() ? null : items.get(i); }
+            public long getItemId(int i) { return i; }
+            public View getView(int i, View recycled, ViewGroup parent) {
+                String[] entry = getItem(i);
+                if (entry == null) {
+                    TextView empty = label("没有匹配的节点", 13, SUB, false);
+                    pad(empty, 8, 18);
+                    return empty;
+                }
+                boolean isGroup = "G".equals(entry[0]);
+                String idOrName = entry[1];
+                String display = entry[2];
+                String subtitle = entry[3];
+                boolean active = isGroup ? idOrName.equals(dial.selectedGroupId())
+                        : (dial.selectedGroupId().isEmpty() && idOrName.equals(dial.node()));
+
+                LinearLayout wrap = box(false);
+                LinearLayout row = card(true, active);
+                pad(row, 12, 9);
+                LinearLayout info = box(false);
+                add(info, line(display, 14, active ? MINT : TEXT, true), 0);
+                add(info, line(subtitle, 12, SUB, false), 3);
+                flex(row, info);
+                gap(row, 8);
+                if (!isGroup) {
+                    if ("1".equals(entry[4])) {
+                        ImageView favIcon = new ImageView(MainActivity.this);
+                        favIcon.setScaleType(ImageView.ScaleType.CENTER);
+                        favIcon.setImageDrawable(iconDrawable(13, 15, 0xffffd07e));
+                        favIcon.setContentDescription("已收藏");
+                        row.addView(favIcon, dp(22), dp(22));
+                        gap(row, 6);
+                    }
+                    TextView delayView = latencyLabel(() -> dial.testNode(idOrName));
+                    showLatency(delayView, idOrName);
+                    row.addView(delayView);
+                } else {
+                    Core.GroupHit hit = dial.groupHit(idOrName);
+                    String badge = (hit != null && hit.delayMs > 0) ? hit.delayMs + " ms" : "策略组";
+                    TextView tag = label(badge, 12, MINT, true);
+                    pad(tag, 8, 0);
+                    row.addView(tag);
+                }
+                click(row, () -> {
+                    if (isGroup) dial.selectGroup(idOrName);
+                    else dial.select(idOrName);
+                    if (holder[0] != null) holder[0].dismiss();
+                });
+                add(wrap, row, 6);
+                return wrap;
+            }
+        };
+        pickerList.setAdapter(adapter);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH_PARENT, dp(340));
+        lp.topMargin = dp(8);
+        body.addView(pickerList, lp);
+
+        Runnable rebuild = () -> {
+            items.clear();
+            String q = query.getText().toString().trim().toLowerCase(Locale.ROOT);
+            JSONArray groups = dial.groups();
+            for (int i = 0; i < groups.length(); i++) {
+                JSONObject g = groups.optJSONObject(i);
+                if (g == null) continue;
+                String gId = g.optString("id");
+                String gName = g.optString("name");
+                if (!q.isEmpty() && !gName.toLowerCase(Locale.ROOT).contains(q)) continue;
+                String mode = "url-test".equals(g.optString("mode")) ? "自动测速" : "故障转移";
+                Core.GroupHit hit = dial.groupHit(gId);
+                String sub = "策略组 · " + mode + (hit != null && !hit.nodeName.isEmpty() ? " · " + dial.displayNodeName(hit.nodeName) : "");
+                items.add(new String[]{"G", gId, gName, sub, "0"});
+            }
+            Set<String> favs = dial.favorites();
+            List<String[]> favNodes = new ArrayList<>();
+            List<String[]> otherNodes = new ArrayList<>();
+            JSONArray nodes = dial.nodes();
+            for (int i = 0; i < nodes.length(); i++) {
+                JSONObject n = nodes.optJSONObject(i);
+                if (n == null) continue;
+                String raw = n.optString("name");
+                String type = n.optString("type");
+                String shown = dial.displayNodeName(raw);
+                if (!q.isEmpty() && !(raw + " " + shown + " " + type).toLowerCase(Locale.ROOT).contains(q)) continue;
+                boolean fav = favs.contains(raw);
+                String[] row = {"N", raw, shown, type, fav ? "1" : "0"};
+                if (fav) favNodes.add(row);
+                else otherNodes.add(row);
+            }
+            items.addAll(favNodes);
+            items.addAll(otherNodes);
+            adapter.notifyDataSetChanged();
+        };
+        query.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(Editable s) { rebuild.run(); }
+        });
+        rebuild.run();
+
+        final boolean[] autoProbed = { false };
+        if (!dial.locked() && dial.remaining == 0) {
+            List<String> untested = new ArrayList<>();
+            for (String[] entry : items) {
+                if ("N".equals(entry[0]) && dial.latency(entry[1]) == null) {
+                    untested.add(entry[1]);
+                    if (untested.size() >= 12) break;
+                }
+            }
+            if (!untested.isEmpty()) {
+                autoProbed[0] = true;
+                dial.test(untested);
+            }
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("切换节点")
+                .setView(body)
+                .setNeutralButton("全部节点", (d, w) -> go(1))
+                .setNegativeButton("关闭", null)
+                .create();
+        holder[0] = dialog;
+        quickNodeRefresh = adapter::notifyDataSetChanged;
+        dialog.setOnDismissListener(d -> {
+            if (quickNodeRefresh != null) quickNodeRefresh = null;
+            if (autoProbed[0] && dial.remaining > 0) dial.stopTests();
+        });
+        dialog.show();
     }
 
     private void diagnostics() {
@@ -661,10 +916,21 @@ public final class MainActivity extends Design implements Dial.Listener {
         return dial.remaining > 0 ? "停止 · 剩余 " + dial.remaining :
                 (search.isEmpty() ? "全部测速" : "测速筛选结果");
     }
+    private TextView latencyLabel(Runnable onTap) {
+        TextView v = action("", false, onTap);
+        v.setBackground(shape(0xff192536, 10, LINE));
+        v.setTextSize(12);
+        v.setMinWidth(dp(58));
+        v.setMinHeight(dp(34));
+        v.setGravity(Gravity.CENTER);
+        pad(v, 10, 5);
+        return v;
+    }
+
     private void showLatency(TextView view, String name) {
         Integer ms = dial.latency(name);
         loading(view, Integer.valueOf(0).equals(ms));
-        view.setText(ms == null ? "测速" : ms == 0 ? "检测中" : ms < 0 ? "失败" : ms + " ms");
+        view.setText(ms == null ? "测速" : ms == 0 ? "检测中" : ms < 0 ? "超时" : ms + " ms");
         view.setTextColor(ms == null || ms == 0 ? SUB : ms < 0 || ms > 500 ? WARN : MINT);
     }
 
@@ -780,7 +1046,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             StringBuilder sub = new StringBuilder();
             sub.append(mode).append(" · ").append(mCount).append(" 个节点");
             if (hit != null && !hit.nodeName.isEmpty()) {
-                sub.append(" · ").append(hit.nodeName);
+                sub.append(" · ").append(dial.displayNodeName(hit.nodeName));
                 if (hit.delayMs > 0) sub.append(" · ").append(hit.delayMs).append(" ms");
             } else {
                 sub.append(mCount == 0 ? " · 请添加节点" : " · 等待检测");
@@ -952,30 +1218,78 @@ public final class MainActivity extends Design implements Dial.Listener {
         EditText searchBox = input("搜索节点或协议");
         add(body, searchBox, 8);
 
+        LinearLayout selectBar = box(true);
+        TextView selectedCountView = label("已选 " + selectedKeys.size() + " 个", 12, SUB, false);
+        flex(selectBar, selectedCountView);
+        TextView selectAllBtn = action("全选", false, null);
+        selectAllBtn.setTextSize(12);
+        selectAllBtn.setMinHeight(dp(32));
+        pad(selectAllBtn, 10, 5);
+        TextView clearAllBtn = action("清空", false, null);
+        clearAllBtn.setTextSize(12);
+        clearAllBtn.setMinHeight(dp(32));
+        pad(clearAllBtn, 10, 5);
+        selectBar.addView(selectAllBtn);
+        gap(selectBar, 6);
+        selectBar.addView(clearAllBtn);
+        add(body, selectBar, 8);
+
         ListView listScroll = new ListView(this);
+        listScroll.setDivider(null);
+        listScroll.setVerticalScrollBarEnabled(false);
+        listScroll.setSelector(new ColorDrawable(0));
         List<String[]> matches = new ArrayList<>();
+        Runnable updateCount = () -> selectedCountView.setText("已选 " + selectedKeys.size() + " 个 · 当前 " + matches.size() + " 个");
         BaseAdapter adapter = new BaseAdapter() {
             public int getCount() { return Math.max(1, matches.size()); }
             public String[] getItem(int i) { return matches.isEmpty() ? null : matches.get(i); }
             public long getItemId(int i) { return i; }
             public View getView(int i, View recycled, ViewGroup parent) {
                 String[] item = getItem(i);
-                if (item == null) return label("没有匹配的可用节点", 13, SUB, false);
-                CheckBox cb = recycled instanceof CheckBox ? (CheckBox) recycled : new CheckBox(MainActivity.this);
-                cb.setMinHeight(dp(48));
-                cb.setTextColor(TEXT);
-                cb.setText(item[1]);
-                cb.setOnCheckedChangeListener(null);
-                cb.setChecked(selectedKeys.contains(item[0]));
-                cb.setOnCheckedChangeListener((btn, checked) -> {
-                    if (checked) selectedKeys.add(item[0]);
-                    else selectedKeys.remove(item[0]);
+                if (item == null) {
+                    TextView empty = label("没有匹配的可用节点", 13, SUB, false);
+                    pad(empty, 8, 18);
+                    return empty;
+                }
+                boolean checked = selectedKeys.contains(item[0]);
+                LinearLayout wrap = box(false);
+                LinearLayout row = card(true, checked);
+                pad(row, 13, 10);
+
+                LinearLayout info = box(false);
+                add(info, line(item[1], 14, checked ? MINT : TEXT, true), 0);
+                if (!item[2].isEmpty()) add(info, line(item[2], 12, SUB, false), 3);
+                flex(row, info);
+                gap(row, 10);
+
+                ImageView checkIcon = new ImageView(MainActivity.this);
+                checkIcon.setScaleType(ImageView.ScaleType.CENTER);
+                checkIcon.setBackground(shape(checked ? MINT : INSET, 7, checked ? 0 : LINE));
+                checkIcon.setImageDrawable(checked ? iconDrawable(4, 14, BG) : null);
+                row.addView(checkIcon, dp(22), dp(22));
+
+                click(row, () -> {
+                    if (selectedKeys.contains(item[0])) selectedKeys.remove(item[0]);
+                    else selectedKeys.add(item[0]);
+                    updateCount.run();
+                    notifyDataSetChanged();
                 });
-                return cb;
+                add(wrap, row, 6);
+                return wrap;
             }
         };
         listScroll.setAdapter(adapter);
-        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(MATCH_PARENT, dp(300));
+        click(selectAllBtn, () -> {
+            for (String[] item : matches) selectedKeys.add(item[0]);
+            updateCount.run();
+            adapter.notifyDataSetChanged();
+        });
+        click(clearAllBtn, () -> {
+            for (String[] item : matches) selectedKeys.remove(item[0]);
+            updateCount.run();
+            adapter.notifyDataSetChanged();
+        });
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(MATCH_PARENT, dp(320));
         listLp.topMargin = dp(8);
         body.addView(listScroll, listLp);
 
@@ -1024,11 +1338,14 @@ public final class MainActivity extends Design implements Dial.Listener {
                     if (n == null) continue;
                     String nName = n.optString("name");
                     String nType = n.optString("type");
-                    if (!q.isEmpty() && !(nName + " " + nType + " " + sName).toLowerCase(Locale.ROOT).contains(q)) continue;
+                    String shownName = dial.displayNodeName(nName);
+                    if (!q.isEmpty() && !(nName + " " + shownName + " " + nType + " " + sName).toLowerCase(Locale.ROOT).contains(q)) continue;
                     String key = sId + "\0" + nName;
-                    matches.add(new String[]{key, nName + (nType.isEmpty() ? "" : " · " + nType) + (allProfiles.length() > 1 ? " · " + sName : "")});
+                    String meta = nType + (allProfiles.length() > 1 ? (nType.isEmpty() ? "" : " · ") + sName : "");
+                    matches.add(new String[]{key, shownName, meta});
                 }
             }
+            updateCount.run();
             adapter.notifyDataSetChanged();
             listScroll.setSelection(0);
         };
@@ -1310,7 +1627,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             String id = p.optString("id");
             for (int j=0; j<nodes.length(); j++) {
                 String name = nodes.optJSONObject(j).optString("name");
-                map.put(Core.prefixFor(id)+name, dial.profileName(id)+" / "+name);
+                map.put(Core.prefixFor(id)+name, dial.profileName(id)+" / "+dial.displayNodeName(name));
             }
         }
         return map;
@@ -1545,7 +1862,7 @@ public final class MainActivity extends Design implements Dial.Listener {
                 star.setScaleType(ImageView.ScaleType.CENTER);
                 click(star, () -> dial.favorite(data.name));
                 card.addView(star, dp(42), dp(44));
-                latency = action("", false, () -> dial.testNode(data.name));
+                latency = latencyLabel(() -> dial.testNode(data.name));
                 card.addView(latency);
                 click(card, () -> dial.select(data.name));
                 card.setOnLongClickListener(v -> {
@@ -1583,11 +1900,11 @@ public final class MainActivity extends Design implements Dial.Listener {
             boolean linked = !node && rows.linked.contains(a.pkg);
             int blue = 0xff84baff;
             card.setBackground(shape(selected ? ACTIVE : PANEL, 17, selected ? 0xff2c7768 : LINE));
-            title.setText(a.name);
+            title.setText(node ? dial.displayNodeName(a.name) : a.name);
             title.setTextColor(selected ? MINT : TEXT);
             if (node) {
                 boolean favorite = rows.stars.contains(a.name);
-                star.setImageDrawable(iconDrawable(favorite ? 13 : 12, 19, favorite ? 0xffffd07e : SUB));
+                star.setImageDrawable(iconDrawable(favorite ? 13 : 12, 17, favorite ? 0xffffd07e : SUB));
                 star.setContentDescription((favorite ? "取消收藏 " : "收藏 ") + a.name);
                 info.setText((selected ? "当前  ·  " : "") + a.pkg);
                 showLatency(latency, a.name);

@@ -15,7 +15,7 @@ public final class Dial extends Application {
     interface Listener { void update(boolean delaysOnly); }
     final Handler main = new Handler(Looper.getMainLooper());
     final ExecutorService serial = Executors.newSingleThreadExecutor();
-    private final ExecutorService tests = Executors.newFixedThreadPool(8);
+    private final ExecutorService tests = Executors.newFixedThreadPool(16);
     private final Map<String,Deque<Integer>> historyByNode = new LinkedHashMap<>();
     synchronized String latencyHistory(String name) {
         Deque<Integer> recent = historyByNode.get(name);
@@ -49,6 +49,7 @@ public final class Dial extends Application {
     volatile AppUpdate.Release availableUpdate;
     volatile boolean checkingUpdate;
     volatile boolean downloadingUpdate;
+    volatile int updatePercent = -1;
     volatile String updateStatus = "";
     private volatile long lastUpdateCheckAt;
     private final Deque<String> events = new ArrayDeque<>();
@@ -63,6 +64,36 @@ public final class Dial extends Application {
     int probeIndex() {
         int index = getSharedPreferences("options", 0).getInt("probe", 0);
         return index >= 0 && index < PROBES.length ? index : 0;
+    }
+
+    boolean compactNodeNames() {
+        return getSharedPreferences("options", 0).getBoolean("compact_node_names", false);
+    }
+
+    void setCompactNodeNames(boolean enabled) {
+        getSharedPreferences("options", 0).edit().putBoolean("compact_node_names", enabled).apply();
+        changed(false);
+        Tunnel t = service;
+        if (t != null) main.post(t::notifyState);
+    }
+
+    String displayNodeName(String raw) {
+        return formatNodeName(raw, compactNodeNames());
+    }
+
+    static String formatNodeName(String raw, boolean compact) {
+        if (raw == null) return "";
+        if (!compact) return raw;
+        String text = raw.trim();
+        if (text.isEmpty()) return raw;
+        // Strip bracketed tags like [推荐], (IPLC), 【高速】
+        text = text.replaceAll("\\s*[\\(\\[（【\\{][^\\)\\]）】\\}]*[\\)\\]）】\\}]", "");
+        // Strip trailing separator and descriptor like " | 推荐", " · 高速", " - 专线", " / 倍率"
+        text = text.replaceAll("\\s*(?:[|｜·•/]|\\s[-—–_]+\\s).*$", "");
+        // Strip common trailing promo/tag keywords when separated or appended
+        text = text.replaceAll("(?:\\s+|(?<=\\d))(?:推荐|优选|高速|低延迟|稳定|解锁|原生|家宽|专线|直连|中转|备用|免费|VIP|Pro|Plus|IPLC|IEPL|BGP|CN2|GIA|\\d+(?:\\.\\d+)?[xX倍]|[xX]\\d+(?:\\.\\d+)?).*$", "");
+        text = text.trim();
+        return text.isEmpty() ? raw : text;
     }
 
     void changeProbe(int index) {
@@ -93,6 +124,7 @@ public final class Dial extends Application {
 
     @Override public void onCreate() {
         super.onCreate();
+        System.setProperty("http.maxConnections", "32");
         serial.execute(() -> {
             try {
                 File[] old = getCacheDir().listFiles(f -> f.getName().startsWith("dial-"));
@@ -382,10 +414,10 @@ public final class Dial extends Application {
         if (ag != null) {
             Core.GroupHit hit = groupHits.get(ag.optString("id"));
             if (hit != null && !hit.nodeName.isEmpty())
-                return ag.optString("name") + " → " + hit.nodeName;
+                return ag.optString("name") + " → " + displayNodeName(hit.nodeName);
             return ag.optString("name");
         }
-        return node();
+        return displayNodeName(node());
     }
 
     Integer activeDelay() {
@@ -1216,7 +1248,7 @@ public final class Dial extends Application {
                 for (String name : queue) tests.execute(() -> {
                     if (batch != generation) return;
                     int delay = engine.delay(prefix + name, url);
-                    serial.execute(() -> finishTest(batch, engine, name, delay));
+                    finishTest(batch, engine, name, delay);
                 });
             } catch (Exception e) {
                 cancelTests();
@@ -1228,10 +1260,12 @@ public final class Dial extends Application {
     }
 
     private void finishTest(int batch, Core engine, String name, int delay) {
+        boolean done;
         synchronized (this) {
             if (batch != generation || !pendingTests.remove(name)) return;
             if (core == engine) recordDelay(name, delay);
             remaining = pendingTests.size();
+            done = remaining == 0;
         }
         if (connected() && core == engine && node().equals(name)) {
             probe++;
@@ -1241,7 +1275,11 @@ public final class Dial extends Application {
             Tunnel t = service;
             if (t != null) main.post(t::notifyState);
         }
-        if (remaining == 0 && service == null) release();
+        if (done && service == null) {
+            serial.execute(() -> {
+                if (remaining == 0 && service == null) release();
+            });
+        }
         changed(true);
     }
 
@@ -1314,21 +1352,35 @@ public final class Dial extends Application {
         AppUpdate.Release target = availableUpdate;
         if (target == null || checkingUpdate || downloadingUpdate) return;
         downloadingUpdate = true;
+        updatePercent = -1;
         updateStatus = "正在下载 " + target.version + "…";
         changed(true);
         updateWorker.execute(() -> {
             try {
-                File apk = AppUpdate.downloadVerified(this, target, message -> {
-                    updateStatus = message;
-                    changed(true);
+                File apk = AppUpdate.downloadVerified(this, target, new AppUpdate.Progress() {
+                    @Override public void onStatus(String message) {
+                        updateStatus = message;
+                        updatePercent = -1;
+                        changed(true);
+                    }
+                    @Override public void onProgress(String message, long received, long total) {
+                        updateStatus = message;
+                        updatePercent = (total > 0 && received >= 0)
+                                ? (int) Math.min(100L, Math.max(0L, received * 100L / total))
+                                : -1;
+                        changed(true);
+                    }
                 });
+                updatePercent = -1;
                 updateStatus = "正在准备安装 " + target.version + "…";
                 changed(true);
                 AppUpdate.install(this, apk);
+                updatePercent = -1;
                 updateStatus = "请在系统弹窗中确认更新";
                 changed(true);
             } catch (Exception e) {
                 downloadingUpdate = false;
+                updatePercent = -1;
                 String msg = e.getMessage();
                 updateStatus = "更新未完成：" + (msg == null || msg.isEmpty() ? e.getClass().getSimpleName() : msg);
                 changed(true);
@@ -1338,12 +1390,14 @@ public final class Dial extends Application {
 
     void onInstallPrompted() {
         downloadingUpdate = false;
+        updatePercent = -1;
         if (availableUpdate != null) updateStatus = "请在系统弹窗中确认更新";
         changed(true);
     }
 
     void onInstallResult(boolean ok, String message) {
         downloadingUpdate = false;
+        updatePercent = -1;
         if (ok) availableUpdate = null;
         updateStatus = message;
         changed(true);

@@ -33,7 +33,9 @@ public static class WindowsUpdate
         { return null; }
     }
 
-    internal sealed record Asset(string Name, long Id, string Hash);
+    public readonly record struct UpdateProgress(string Status, double? Fraction = null);
+
+    internal sealed record Asset(string Name, long Id, string Hash, long Size = 0);
     internal sealed record Release(Version Version, Asset Installer, Asset Manifest, Asset[] Patches);
     internal sealed record Download(string Name, string Sha256);
     internal sealed record Manifest(string Version, Download Installer, Dictionary<string, string> Files, Download[] Patches);
@@ -51,7 +53,8 @@ public static class WindowsUpdate
             {
                 if (!entry.TryGetProperty("digest", out var field) || field.GetString() is not { Length: 71 } hash ||
                     !hash.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) continue;
-                assets.Add(new(entry.GetProperty("name").GetString()!, entry.GetProperty("id").GetInt64(), hash[7..]));
+                var size = entry.TryGetProperty("size", out var sizeField) && sizeField.TryGetInt64(out var bytes) && bytes > 0 ? bytes : 0L;
+                assets.Add(new(entry.GetProperty("name").GetString()!, entry.GetProperty("id").GetInt64(), hash[7..], size));
             }
             var setup = assets.Find(a => a.Name == $"PathDial-{v}-win-x64-setup.exe");
             var manifest = assets.Find(a => a.Name == "update.json");
@@ -105,35 +108,39 @@ public static class WindowsUpdate
             p.Name == file && string.Equals(p.Sha256, a.Hash, StringComparison.OrdinalIgnoreCase)));
     }
 
-    public static async Task<PreparedUpdate?> PrepareAsync(string current, IProgress<string> status, CancellationToken token)
+    public static Task<PreparedUpdate?> PrepareAsync(string current, IProgress<string> status, CancellationToken token) =>
+        PrepareAsync(current, new Progress<UpdateProgress>(p => status.Report(p.Status)), token);
+
+    public static async Task<PreparedUpdate?> PrepareAsync(string current, IProgress<UpdateProgress> status, CancellationToken token)
     {
         var version = VersionOf(current) ?? throw new PathDialException("请从 Windows 安装版使用更新功能。");
-        status.Report("正在检查 GitHub 上的 Windows 版本…");
+        status.Report(new("正在检查 GitHub 上的 Windows 版本…"));
         var release = await LatestReleaseAsync(token);
         if (release == null || release.Version <= version) return null;
+        status.Report(new("正在获取更新清单…"));
         using var json = TemporaryFile();
-        await DownloadVerifiedAsync(release.Manifest, release.Version, json, status, token);
+        await DownloadVerifiedAsync(release.Manifest, release.Version, json, status, token, trackProgress: false);
         var manifest = ReadManifest(json, release);
         try
         {
             if (SelectPatch(release, manifest, current) is { } asset)
             {
-                status.Report($"正在下载 Windows {release.Version} 增量更新…");
+                status.Report(new($"正在下载 Windows {release.Version} 增量更新…", asset.Size > 0 ? 0.0 : null));
                 using var data = TemporaryFile();
-                await DownloadVerifiedAsync(asset, release.Version, data, status, token);
-                status.Report("正在复用本地数据块并校验新版程序…");
+                await DownloadVerifiedAsync(asset, release.Version, data, status, token, trackProgress: true);
+                status.Report(new("正在复用本地数据块并校验新版程序…"));
                 return PreparedUpdate.FromDelta(current, data, release.Version, token, manifest);
             }
         }
         catch (Exception error) when (Retryable(error, token))
         {
-            status.Report("增量更新不可用，正在获取完整安装程序…");
+            status.Report(new("增量更新不可用，正在获取完整安装程序…"));
         }
 
-        status.Report($"正在下载 Windows {release.Version} 安装程序，下载期间代理保持运行…");
+        status.Report(new($"正在下载 Windows {release.Version} 安装程序，下载期间代理保持运行…", release.Installer.Size > 0 ? 0.0 : null));
         using var setup = TemporaryFile();
-        await DownloadVerifiedAsync(release.Installer, release.Version, setup, status, token);
-        status.Report("正在从安装程序提取并校验文件…");
+        await DownloadVerifiedAsync(release.Installer, release.Version, setup, status, token, trackProgress: true);
+        status.Report(new("正在从安装程序提取并校验文件…"));
         return await PreparedUpdate.FromInstallerAsync(current, setup, manifest, token);
     }
 
@@ -144,25 +151,32 @@ public static class WindowsUpdate
         FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
 
     private static async Task DownloadVerifiedAsync(Asset asset, Version version, FileStream temp,
-        IProgress<string> status, CancellationToken token)
+        IProgress<UpdateProgress> status, CancellationToken token, bool trackProgress)
     {
         try
         {
-            await DownloadAsync(asset, version, temp, status, false, token);
+            await DownloadAsync(asset, version, temp, status, false, token, trackProgress);
             if (!await MatchesAsync(temp, asset.Hash, token)) throw new InvalidDataException();
             return;
         }
         catch (Exception e) when (Retryable(e, token))
         {
-            status.Report("下载中断，正在尝试同版本仓库镜像…");
+            status.Report(new("下载中断，正在尝试同版本仓库镜像…"));
             temp.SetLength(0);
-            await DownloadAsync(asset, version, temp, status, true, token);
+            await DownloadAsync(asset, version, temp, status, true, token, trackProgress);
         }
         if (!await MatchesAsync(temp, asset.Hash, token)) throw new PathDialException("更新文件校验失败，已取消更新。");
     }
 
-    private static async Task DownloadAsync(Asset asset, Version v, FileStream temp, IProgress<string> status,
-        bool mirror, CancellationToken token)
+    internal static string FormatSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1048576) return $"{bytes / 1024.0:0.0} KB";
+        return $"{bytes / 1048576.0:0.0} MB";
+    }
+
+    private static async Task DownloadAsync(Asset asset, Version v, FileStream temp, IProgress<UpdateProgress> status,
+        bool mirror, CancellationToken token, bool trackProgress)
     {
         var url = mirror ? $"{Packages}/v{v}/{asset.Name}?ref=main"
             : $"{Repository}/releases/assets/{asset.Id}";
@@ -175,19 +189,37 @@ public static class WindowsUpdate
         response.EnsureSuccessStatusCode();
         if (asset.Name != "update.json" && response.Content.Headers.ContentType?.MediaType == "application/json")
             throw new HttpRequestException("GitHub 未返回更新文件。");
+        var total = response.Content.Headers.ContentLength is > 0 and var contentLength ? contentLength : asset.Size;
+        if (trackProgress && total > 0)
+            status.Report(new($"正在下载 Windows {v} · 0.0 MB / {FormatSize(total)} (0%)", 0.0));
         using var download = await response.Content.ReadAsStreamAsync(timeout.Token);
         var buffer = new byte[81920];
         long reported = 0;
+        var lastReportAt = Environment.TickCount64;
         while (true)
         {
             timeout.CancelAfter(stall);
             var read = await download.ReadAsync(buffer, timeout.Token);
             if (read == 0) break;
             await temp.WriteAsync(buffer.AsMemory(0, read), timeout.Token);
-            if (temp.Length - reported < 1048576) continue;
+            if (!trackProgress) continue;
+            var now = Environment.TickCount64;
+            var done = total > 0 && temp.Length >= total;
+            if (!done && temp.Length - reported < 131072 && now - lastReportAt < 120) continue;
             reported = temp.Length;
-            status.Report($"正在下载 Windows {v} · 已下载 {reported / 1048576} MB");
+            lastReportAt = now;
+            if (total > 0)
+            {
+                var fraction = Math.Clamp((double)reported / total, 0.0, 1.0);
+                status.Report(new($"正在下载 Windows {v} · {FormatSize(reported)} / {FormatSize(total)} ({Math.Round(fraction * 100):0}%)", fraction));
+            }
+            else
+            {
+                status.Report(new($"正在下载 Windows {v} · 已下载 {FormatSize(reported)}"));
+            }
         }
+        if (trackProgress && total > 0 && reported < temp.Length)
+            status.Report(new($"正在下载 Windows {v} · {FormatSize(temp.Length)} / {FormatSize(total)} (100%)", 1.0));
     }
 
     internal static async Task<bool> MatchesAsync(Stream input, string digest, CancellationToken token)

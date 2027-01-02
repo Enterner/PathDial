@@ -32,6 +32,9 @@ final class AppUpdate {
 
     interface Progress {
         void onStatus(String message);
+        default void onProgress(String message, long received, long total) {
+            onStatus(message);
+        }
     }
 
     static final class Release {
@@ -160,7 +163,7 @@ final class AppUpdate {
             if (!matchesSha256(part, release.sha256)) throw new IOException("安装包校验不匹配");
         } catch (IOException primaryError) {
             if (part.exists()) part.delete();
-            progress.onStatus("下载中断，正在尝试同版本仓库镜像…");
+            progress.onProgress("下载中断，正在尝试同版本仓库镜像…", -1L, -1L);
             downloadFile(release, part, true, progress);
             if (!matchesSha256(part, release.sha256)) {
                 part.delete();
@@ -186,29 +189,48 @@ final class AppUpdate {
                 throw new IOException("GitHub 未返回更新文件");
             long total = conn.getContentLengthLong();
             if (total <= 0) total = release.size;
+            if (total > 0) {
+                progress.onProgress("正在下载 " + release.version + " · 0.0 MB / " + formatSize(total) + " (0%)", 0L, total);
+            } else {
+                progress.onProgress("正在下载 " + release.version + "…", -1L, -1L);
+            }
             byte[] buffer = new byte[81920];
             long received = 0;
             long reported = 0;
+            long lastReportAt = System.nanoTime();
             try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(dest)) {
                 int read;
                 while ((read = in.read(buffer)) != -1) {
                     out.write(buffer, 0, read);
                     received += read;
-                    if (received - reported >= 1048576 || received == total) {
+                    long now = System.nanoTime();
+                    boolean done = total > 0 && received >= total;
+                    if (done || received - reported >= 131072 || now - lastReportAt >= 150_000_000L) {
                         reported = received;
-                        long mb = received / 1048576;
+                        lastReportAt = now;
                         if (total > 0) {
-                            long totalMb = Math.max(1L, (total + 524288) / 1048576);
-                            progress.onStatus("正在下载 " + release.version + " · " + mb + " / " + totalMb + " MB");
+                            int pct = (int) Math.min(100L, Math.max(0L, received * 100L / total));
+                            progress.onProgress("正在下载 " + release.version + " · "
+                                    + formatSize(received) + " / " + formatSize(total) + " (" + pct + "%)", received, total);
                         } else {
-                            progress.onStatus("正在下载 " + release.version + " · 已下载 " + mb + " MB");
+                            progress.onProgress("正在下载 " + release.version + " · 已下载 " + formatSize(received), received, -1L);
                         }
                     }
                 }
             }
+            if (total > 0 && reported < received) {
+                progress.onProgress("正在下载 " + release.version + " · "
+                        + formatSize(received) + " / " + formatSize(total) + " (100%)", received, total);
+            }
         } finally {
             conn.disconnect();
         }
+    }
+
+    static String formatSize(long bytes) {
+        if (bytes < 1024L) return bytes + " B";
+        if (bytes < 1048576L) return String.format(Locale.US, "%.1f KB", bytes / 1024f);
+        return String.format(Locale.US, "%.1f MB", bytes / 1048576f);
     }
 
     static boolean matchesSha256(File file, String expectedHex) throws Exception {
