@@ -10,10 +10,10 @@ import static android.view.ViewGroup.LayoutParams.*;
 
 abstract class Design extends Activity {
     static int BG = 0xff111215, PANEL = 0xff191b1f, INSET = 0xff22252b,
-            TEXT = 0xfff5f7fa, SUB = 0xff8e94a0, MINT = 0xff34d399, ON_MINT = 0xff091310,
-            PRIMARY_BG = 0xff34d399, PRIMARY_TEXT = 0xff091310,
-            LINE = 0xff272b33, ACTIVE = 0xff142922, ACTIVE_LINE = 0xff246652,
-            WARN = 0xfff59e0b, FAINT = 0xff626975, UP_COLOR = 0xffa78bfa,
+            TEXT = 0xfff5f7fa, SUB = 0xff8e94a0, MINT = 0xff2ec492, ON_MINT = 0xff091310,
+            PRIMARY_BG = 0xff2ec492, PRIMARY_TEXT = 0xff091310,
+            LINE = 0xff272b33, ACTIVE = 0xff161f1d, ACTIVE_LINE = 0xff223c34,
+            WARN = 0xfff59e0b, FAINT = 0xff323741, UP_COLOR = 0xffa78bfa,
             NAV_BG = 0xff16181d, RIPPLE = 0x26ffffff, GOLD = 0xfffbbf24,
             LINK_INK = 0xff84baff, LINK_BG = 0xff172c46, LINK_LINE = 0xff365b84;
     static boolean LIGHT_THEME = false;
@@ -23,8 +23,8 @@ abstract class Design extends Activity {
             BG = 0xff0a0c10; PANEL = 0xff13161c; INSET = 0xff1b1f29;
             TEXT = 0xfff8fafc; SUB = 0xff8b94a5; MINT = 0xff10b981; ON_MINT = 0xff07120e;
             PRIMARY_BG = 0xfff8fafc; PRIMARY_TEXT = 0xff0a0c10;
-            LINE = 0xff232833; ACTIVE = 0xff11241f; ACTIVE_LINE = 0xff1f5c49;
-            WARN = 0xfff59e0b; FAINT = 0xff5e6678; UP_COLOR = 0xff60a5fa;
+            LINE = 0xff232833; ACTIVE = 0xff131c1a; ACTIVE_LINE = 0xff1e3a32;
+            WARN = 0xfff59e0b; FAINT = 0xff2e3442; UP_COLOR = 0xff60a5fa;
             NAV_BG = 0xff11141a; RIPPLE = 0x26ffffff; GOLD = 0xfffbbf24;
             LINK_INK = 0xff60a5fa; LINK_BG = 0xff132238; LINK_LINE = 0xff284673;
             LIGHT_THEME = false;
@@ -32,17 +32,17 @@ abstract class Design extends Activity {
             BG = 0xfff4f6f9; PANEL = 0xffffffff; INSET = 0xffeef2f6;
             TEXT = 0xff0f172a; SUB = 0xff64748b; MINT = 0xff2563eb; ON_MINT = 0xffffffff;
             PRIMARY_BG = 0xff2563eb; PRIMARY_TEXT = 0xffffffff;
-            LINE = 0xffe2e8f0; ACTIVE = 0xffeff6ff; ACTIVE_LINE = 0xff93c5fd;
-            WARN = 0xffea580c; FAINT = 0xff94a3b8; UP_COLOR = 0xff10b981;
+            LINE = 0xffe2e8f0; ACTIVE = 0xffeff6ff; ACTIVE_LINE = 0xffbfdbfe;
+            WARN = 0xffea580c; FAINT = 0xffcbd5e1; UP_COLOR = 0xff10b981;
             NAV_BG = 0xffffffff; RIPPLE = 0x180f172a; GOLD = 0xfff59e0b;
             LINK_INK = 0xff1d4ed8; LINK_BG = 0xffeff6ff; LINK_LINE = 0xffbfdbfe;
             LIGHT_THEME = true;
         } else { // Graphite Mint (Bento default)
             BG = 0xff111215; PANEL = 0xff191b1f; INSET = 0xff22252b;
-            TEXT = 0xfff5f7fa; SUB = 0xff8e94a0; MINT = 0xff34d399; ON_MINT = 0xff091310;
-            PRIMARY_BG = 0xff34d399; PRIMARY_TEXT = 0xff091310;
-            LINE = 0xff272b33; ACTIVE = 0xff142922; ACTIVE_LINE = 0xff246652;
-            WARN = 0xfff59e0b; FAINT = 0xff626975; UP_COLOR = 0xffa78bfa;
+            TEXT = 0xfff5f7fa; SUB = 0xff8e94a0; MINT = 0xff2ec492; ON_MINT = 0xff091310;
+            PRIMARY_BG = 0xff2ec492; PRIMARY_TEXT = 0xff091310;
+            LINE = 0xff272b33; ACTIVE = 0xff161f1d; ACTIVE_LINE = 0xff223c34;
+            WARN = 0xfff59e0b; FAINT = 0xff323741; UP_COLOR = 0xffa78bfa;
             NAV_BG = 0xff16181d; RIPPLE = 0x26ffffff; GOLD = 0xfffbbf24;
             LINK_INK = 0xff84baff; LINK_BG = 0xff172c46; LINK_LINE = 0xff365b84;
             LIGHT_THEME = false;
@@ -117,6 +117,20 @@ abstract class Design extends Activity {
         view.setBackground(shape(active ? ACTIVE : PANEL, 20, active ? ACTIVE_LINE : LINE));
         if (LIGHT_THEME) view.setElevation(dp(1.5f));
         pad(view, 16, 15);
+        return view;
+    }
+
+    LinearLayout heroCard(boolean active) {
+        LinearLayout view = box(false);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                LIGHT_THEME
+                        ? new int[]{0xffffffff, 0xfff6faff, 0xffedf4ff}
+                        : new int[]{0xff1c2128, 0xff162120, 0xff142823});
+        bg.setCornerRadius(dp(22));
+        bg.setStroke(dp(1), active ? ACTIVE_LINE : (LIGHT_THEME ? 0xffdbe7fb : 0xff243530));
+        view.setBackground(bg);
+        if (LIGHT_THEME) view.setElevation(dp(2f));
+        pad(view, 18, 16);
         return view;
     }
     void add(LinearLayout parent, View v, int top) {
@@ -203,11 +217,11 @@ abstract class Design extends Activity {
         v.setText(s);
         v.setTextSize(14);
         v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        v.setTextColor(primary ? PRIMARY_TEXT : MINT);
+        v.setTextColor(primary ? PRIMARY_TEXT : TEXT);
         v.setGravity(Gravity.CENTER);
-        v.setMinHeight(dp(42));
-        pad(v, 14, 9);
-        v.setBackground(shape(primary ? PRIMARY_BG : INSET, 14, 0));
+        v.setMinHeight(dp(40));
+        pad(v, 14, 8);
+        v.setBackground(shape(primary ? PRIMARY_BG : INSET, 12, primary ? 0 : LINE));
         click(v, callback);
         return v;
     }
@@ -398,32 +412,114 @@ abstract class Design extends Activity {
         return badge;
     }
 
+    final class FrostedBackdropView extends View {
+        private final View source;
+        private final RenderNode backdrop = new RenderNode("nav_liquid_glass");
+        private final Paint tint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint bevel = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path center = new Path();
+        private final int[] srcLoc = new int[2], selfLoc = new int[2];
+        private final int bleed = dp(16);
+        private boolean light;
+
+        FrostedBackdropView(View blurSource) {
+            super(Design.this);
+            source = blurSource;
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density * 0.72f));
+            bevel.setStyle(Paint.Style.STROKE);
+            bevel.setStrokeWidth(dp(3));
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                float radius = dp(9);
+                backdrop.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP));
+            }
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            backdrop.setPosition(-bleed, -bleed, w + bleed, h + bleed);
+            float edge = dp(4);
+            center.rewind();
+            center.addRoundRect(edge, edge, w - edge, h - edge, h/2f - edge, h/2f - edge, Path.Direction.CW);
+            if (w > 0 && h > 0) updateMaterial(w, h);
+        }
+
+        private void updateMaterial(int w, int h) {
+            light = LIGHT_THEME;
+            tint.setShader(new LinearGradient(0, 0, 0, h, light
+                    ? new int[]{0x99ffffff, 0x88f7faff, 0x84edf2fb}
+                    : new int[]{0x843a414b, 0x7820262e, 0x802c323d},
+                    new float[]{0f, 0.22f, 1f}, Shader.TileMode.CLAMP));
+            // Opposing highlights fade out along the straight sections of the capsule.
+            rim.setShader(new LinearGradient(0, 0, w * 0.5f, w * 0.5f, light
+                    ? new int[]{0xffffffff, 0x70ffffff, 0x22253e58, 0xfaffffff}
+                    : new int[]{0xcaffffff, 0x42ffffff, 0x0dffffff, 0x88ecf7ff},
+                    new float[]{0f, 0.29f, 0.74f, 1f}, Shader.TileMode.CLAMP));
+            bevel.setShader(new LinearGradient(0, 0, 0, h, light ? 0x0e233d59 : 0x0cffffff,
+                    light ? 0x18233d59 : 0x18000000, Shader.TileMode.CLAMP));
+        }
+
+        private void drawBackdrop(Canvas canvas, int w, int h) {
+            source.getLocationInWindow(srcLoc);
+            getLocationInWindow(selfLoc);
+            // Include neighboring pixels so content outside the lens contributes to the blur.
+            RecordingCanvas rc = backdrop.beginRecording();
+            try {
+                rc.drawColor(BG);
+                rc.translate(bleed + srcLoc[0] - selfLoc[0], bleed + srcLoc[1] - selfLoc[1]);
+                source.draw(rc);
+            } finally {
+                backdrop.endRecording();
+            }
+            canvas.drawRenderNode(backdrop);
+            // Reuse the same blurred image, bending only the narrow perimeter inward.
+            int saved = canvas.save();
+            canvas.clipOutPath(center);
+            canvas.scale(1f + dp(12)/(float)w, 1f + dp(12)/(float)h, w/2f, h/2f);
+            canvas.drawRenderNode(backdrop);
+            canvas.restoreToCount(saved);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            if (light != LIGHT_THEME) updateMaterial(w, h);
+            if (android.os.Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
+                drawBackdrop(canvas, w, h);
+            } else {
+                canvas.drawColor((NAV_BG & 0x00ffffff) | 0xe6000000);
+            }
+            canvas.drawPaint(tint);
+            float inset = bevel.getStrokeWidth()/2f;
+            float radius = h/2f - inset;
+            canvas.drawRoundRect(inset, inset, w-inset, h-inset, radius, radius, bevel);
+            inset = rim.getStrokeWidth()/2f;
+            radius = h/2f - inset;
+            canvas.drawRoundRect(inset, inset, w-inset, h-inset, radius, radius, rim);
+        }
+    }
+
     final class SparklineView extends View {
-        private final Paint downLine = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint upLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path downPath = new Path();
-        private final Path upPath = new Path();
+        private final Path curvePath = new Path();
         private final Path areaPath = new Path();
-        private long[] down = new long[24], up = new long[24];
+        private final int accent;
+        private long[] samples = new long[24];
         private int cursor;
 
-        SparklineView() {
+        SparklineView(int color) {
             super(Design.this);
-            downLine.setStyle(Paint.Style.STROKE);
-            downLine.setStrokeWidth(dp(2));
-            downLine.setStrokeCap(Paint.Cap.ROUND);
-            downLine.setStrokeJoin(Paint.Join.ROUND);
-            upLine.setStyle(Paint.Style.STROKE);
-            upLine.setStrokeWidth(dp(1.6f));
-            upLine.setStrokeCap(Paint.Cap.ROUND);
-            upLine.setStrokeJoin(Paint.Join.ROUND);
+            accent = color;
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeWidth(dp(1.8f));
+            line.setStrokeCap(Paint.Cap.ROUND);
+            line.setStrokeJoin(Paint.Join.ROUND);
             fillPaint.setStyle(Paint.Style.FILL);
         }
 
-        void setSamples(long[] downBuf, long[] upBuf, int pos) {
-            this.down = downBuf;
-            this.up = upBuf;
+        void setSamples(long[] buf, int pos) {
+            this.samples = buf;
             this.cursor = pos;
             invalidate();
         }
@@ -431,45 +527,38 @@ abstract class Design extends Activity {
         @Override protected void onDraw(Canvas canvas) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            int n = down.length;
-            long max = 65536L;
+            int n = samples.length;
+            long max = 32768L;
             for (int i = 0; i < n; i++) {
-                if (down[i] > max) max = down[i];
-                if (up[i] > max) max = up[i];
+                if (samples[i] > max) max = samples[i];
             }
-            float padTop = dp(6), padBottom = dp(4), usableH = Math.max(1f, h - padTop - padBottom);
-            downPath.reset();
-            upPath.reset();
+            float padTop = dp(3), padBottom = dp(2), usableH = Math.max(1f, h - padTop - padBottom);
+            curvePath.reset();
             areaPath.reset();
             float step = (float) w / Math.max(1, n - 1);
-            float prevDx = 0, prevDy = h - padBottom, prevUx = 0, prevUy = h - padBottom;
+            float prevX = 0, prevY = h - padBottom;
             for (int i = 0; i < n; i++) {
                 int idx = (cursor + i) % n;
                 float x = i * step;
-                float dy = padTop + usableH * (1f - Math.min(1f, (float) down[idx] / (float) max));
-                float uy = padTop + usableH * (1f - Math.min(1f, (float) up[idx] / (float) max));
+                float y = padTop + usableH * (1f - Math.min(1f, (float) samples[idx] / (float) max));
                 if (i == 0) {
-                    downPath.moveTo(x, dy);
-                    upPath.moveTo(x, uy);
+                    curvePath.moveTo(x, y);
                     areaPath.moveTo(x, h);
-                    areaPath.lineTo(x, dy);
+                    areaPath.lineTo(x, y);
                 } else {
-                    float cx = (prevDx + x) / 2f;
-                    downPath.cubicTo(cx, prevDy, cx, dy, x, dy);
-                    upPath.cubicTo(cx, prevUy, cx, uy, x, uy);
-                    areaPath.cubicTo(cx, prevDy, cx, dy, x, dy);
+                    float cx = (prevX + x) / 2f;
+                    curvePath.cubicTo(cx, prevY, cx, y, x, y);
+                    areaPath.cubicTo(cx, prevY, cx, y, x, y);
                 }
-                prevDx = x; prevDy = dy; prevUx = x; prevUy = uy;
+                prevX = x; prevY = y;
             }
             areaPath.lineTo(w, h);
             areaPath.close();
-            int baseMint = MINT & 0x00ffffff;
-            fillPaint.setShader(new LinearGradient(0, padTop, 0, h, baseMint | 0x33000000, baseMint, Shader.TileMode.CLAMP));
+            int base = accent & 0x00ffffff;
+            fillPaint.setShader(new LinearGradient(0, padTop, 0, h, base | 0x2e000000, base, Shader.TileMode.CLAMP));
             canvas.drawPath(areaPath, fillPaint);
-            upLine.setColor((UP_COLOR & 0x00ffffff) | 0xb8000000);
-            canvas.drawPath(upPath, upLine);
-            downLine.setColor(MINT);
-            canvas.drawPath(downPath, downLine);
+            line.setColor(accent);
+            canvas.drawPath(curvePath, line);
         }
     }
 

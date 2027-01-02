@@ -6,6 +6,17 @@
     Background="{DynamicResource Canvas}" Foreground="{DynamicResource Ink}" FontFamily="Segoe UI, Microsoft YaHei UI"
     FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True" ExtendsContentIntoTitleBar="True" WindowStartupLocation="CenterScreen">
   <ui:FluentWindow.Resources>
+    <RadialGradientBrush x:Key="MintBloom" Center="0.19,0.06" GradientOrigin="0.19,0.06" RadiusX="0.64" RadiusY="0.82">
+      <GradientStop Color="{DynamicResource Ambient}" Offset="0"/>
+      <GradientStop Color="#00000000" Offset="1"/>
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="SkyBloom" Center="0.95,0.88" GradientOrigin="0.95,0.88" RadiusX="0.57" RadiusY="0.72">
+      <GradientStop Color="{DynamicResource AccentGlow}" Offset="0"/>
+      <GradientStop Color="#00000000" Offset="1"/>
+    </RadialGradientBrush>
+    <Style x:Key="DashboardCard" TargetType="Border" BasedOn="{StaticResource Surface}">
+      <Setter Property="CornerRadius" Value="21"/>
+    </Style>
     <Style x:Key="PageScroll" TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}">
       <Setter Property="Focusable" Value="False"/>
       <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
@@ -34,7 +45,7 @@
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="16" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
             </Border>
             <ControlTemplate.Triggers>
@@ -117,22 +128,33 @@
             <Control Style="{StaticResource Spinner}" Width="14" Height="14" Margin="0" HorizontalAlignment="Center"
                 Foreground="{DynamicResource Mint}"
                 Visibility="{Binding Testing, Converter={StaticResource VisibleWhenTrue}}"/>
-            <TextBlock Text="{Binding Delay}" VerticalAlignment="Center"
-                Visibility="{Binding Testing, Converter={StaticResource CollapsedWhenTrue}}">
-              <TextBlock.Style>
-                <Style TargetType="TextBlock">
-                  <Setter Property="Foreground" Value="{DynamicResource Mint}"/>
-                  <Style.Triggers>
-                    <DataTrigger Binding="{Binding Delay}" Value="测速">
-                      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Delay}" Value="超时">
-                      <Setter Property="Foreground" Value="{DynamicResource Warn}"/>
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </TextBlock.Style>
-            </TextBlock>
+            <Grid Visibility="{Binding Testing, Converter={StaticResource CollapsedWhenTrue}}">
+              <Path Data="{StaticResource IconZap}" Width="13" Height="13" Stroke="{DynamicResource Muted}">
+                <Path.Style>
+                  <Style TargetType="Path" BasedOn="{StaticResource VecIcon}">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Delay}" Value="测速"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Path.Style>
+              </Path>
+              <TextBlock Text="{Binding Delay}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{DynamicResource Mint}"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Delay}" Value="测速">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                      </DataTrigger>
+                      <DataTrigger Binding="{Binding Delay}" Value="超时">
+                        <Setter Property="Foreground" Value="{DynamicResource Warn}"/>
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+            </Grid>
           </Grid>
         </Button>
       </Grid>
@@ -174,22 +196,33 @@
             <Control Style="{StaticResource Spinner}" Width="14" Height="14" Margin="0" HorizontalAlignment="Center"
                 Foreground="{DynamicResource Mint}"
                 Visibility="{Binding Testing, Converter={StaticResource VisibleWhenTrue}}"/>
-            <TextBlock Text="{Binding Delay}" VerticalAlignment="Center"
-                Visibility="{Binding Testing, Converter={StaticResource CollapsedWhenTrue}}">
-              <TextBlock.Style>
-                <Style TargetType="TextBlock">
-                  <Setter Property="Foreground" Value="{DynamicResource Mint}"/>
-                  <Style.Triggers>
-                    <DataTrigger Binding="{Binding Delay}" Value="测速">
-                      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding Delay}" Value="超时">
-                      <Setter Property="Foreground" Value="{DynamicResource Warn}"/>
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </TextBlock.Style>
-            </TextBlock>
+            <Grid Visibility="{Binding Testing, Converter={StaticResource CollapsedWhenTrue}}">
+              <Path Data="{StaticResource IconZap}" Width="13" Height="13" Stroke="{DynamicResource Muted}">
+                <Path.Style>
+                  <Style TargetType="Path" BasedOn="{StaticResource VecIcon}">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Delay}" Value="测速"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Path.Style>
+              </Path>
+              <TextBlock Text="{Binding Delay}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{DynamicResource Mint}"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Delay}" Value="测速">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                      </DataTrigger>
+                      <DataTrigger Binding="{Binding Delay}" Value="超时">
+                        <Setter Property="Foreground" Value="{DynamicResource Warn}"/>
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+            </Grid>
           </Grid>
         </Button>
       </Grid>
@@ -229,13 +262,16 @@
       </Setter>
     </Style>
   </ui:FluentWindow.Resources>
-  <Grid Background="{DynamicResource Canvas}">
+  <Grid Background="{DynamicResource WindowTint}">
     <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <ui:TitleBar Title="" ShowMaximize="True" Panel.ZIndex="1" Background="Transparent"/>
-    <Grid Grid.RowSpan="2" Background="{DynamicResource Canvas}">
+    <ui:TitleBar Title="" Foreground="{DynamicResource Ink}" ButtonsForeground="{DynamicResource Ink}" ShowMaximize="True" Panel.ZIndex="1" Background="Transparent"/>
+    <Border Grid.RowSpan="2" Background="{StaticResource MintBloom}" IsHitTestVisible="False"/>
+    <Border Grid.RowSpan="2" Background="{StaticResource SkyBloom}" IsHitTestVisible="False"/>
+    <Grid Grid.RowSpan="2">
       <Grid.ColumnDefinitions><ColumnDefinition Width="218"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <Border Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Stroke}" BorderThickness="0,0,1,0">
-        <Grid Margin="15,0,15,20">
+      <Border Margin="14,14,0,14" Background="{DynamicResource RailBase}" BorderBrush="{DynamicResource GlassRim}"
+          BorderThickness="1" CornerRadius="22">
+        <Grid Margin="11,0,11,16">
           <Grid.RowDefinitions><RowDefinition Height="92"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="7,0,0,0" IsHitTestVisible="False">
             <Image Width="40" Height="40" RenderOptions.BitmapScalingMode="HighQuality">
@@ -255,7 +291,7 @@
               <TextBlock Text="按应用分流" Style="{StaticResource Caption}" FontSize="12"/>
             </StackPanel>
           </StackPanel>
-          <ListBox x:Name="Navigation" Grid.Row="1" SelectedIndex="{Binding Page}" Background="Transparent" BorderThickness="0"
+          <ListBox x:Name="Navigation" SelectionChanged="OnNavigationChanged" Grid.Row="1" SelectedIndex="{Binding Page}" Background="Transparent" BorderThickness="0"
               Foreground="{DynamicResource Ink}" AutomationProperties.Name="主导航"
               ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListBox.Resources>
@@ -270,12 +306,21 @@
                 <Setter Property="Template">
                   <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                      <Border x:Name="NavBackground" Height="45" Margin="0,2" Padding="14,0" CornerRadius="9" Background="Transparent">
-                        <ContentPresenter VerticalAlignment="Center"/>
-                      </Border>
+                      <Grid Height="44" Margin="0,2" Background="Transparent">
+                        <Border x:Name="NavBackground" CornerRadius="12" BorderThickness="1" RenderTransformOrigin="0.5,0.5"/>
+                        <ContentPresenter VerticalAlignment="Center" Margin="14,0"/>
+                      </Grid>
                       <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="NavBackground" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
-                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="NavBackground" Property="Background" Value="{DynamicResource Selected}"/><Setter Property="Foreground" Value="{DynamicResource Mint}"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="NavBackground" Property="Background" Value="{DynamicResource ButtonBg}"/></Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                          <Setter TargetName="NavBackground" Property="Background" Value="{DynamicResource PillBase}"/>
+                          <Setter TargetName="NavBackground" Property="BorderBrush" Value="{DynamicResource PillEdge}"/>
+                          <Setter Property="Foreground" Value="{DynamicResource Mint}"/>
+                          <Setter Property="FontWeight" Value="SemiBold"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                          <Setter TargetName="NavBackground" Property="BorderBrush" Value="{DynamicResource Sky}"/>
+                        </Trigger>
                       </ControlTemplate.Triggers>
                     </ControlTemplate>
                   </Setter.Value>
@@ -291,7 +336,7 @@
           <StackPanel Grid.Row="2">
             <Border Background="{DynamicResource Stroke}" Height="1" Margin="0,0,0,12"/>
             <DockPanel Margin="0,0,0,6">
-              <ui:Button DockPanel.Dock="Right" Content="管理" Padding="8,2" FontSize="12" Click="OnManagePresets"
+              <ui:Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="管理" Padding="8,2" FontSize="12" Click="OnManagePresets"
                   IsEnabled="{Binding CanEditApps}"/>
               <TextBlock Text="当前预设" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
             </DockPanel>
@@ -314,21 +359,31 @@
           <Grid MinHeight="{Binding ViewportHeight, ElementName=Dashboard}" Margin="0,0,18,0" VerticalAlignment="Top">
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto"/>
-              <RowDefinition Height="*" MaxHeight="196"/>
+              <RowDefinition Height="Auto"/>
               <RowDefinition Height="Auto"/>
               <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <TextBlock Text="仪表盘" Style="{StaticResource PageTitle}" Margin="0,0,0,15"/>
-            <Border Grid.Row="1" Style="{StaticResource Surface}" Padding="0" Background="{DynamicResource HeroBackground}" BorderBrush="{DynamicResource HeroBorder}">
-              <Grid ClipToBounds="True">
-                <Viewbox Stretch="Fill" VerticalAlignment="Bottom" Height="74" IsHitTestVisible="False" Opacity="0.92" Margin="0,0,0,2">
-                  <Canvas Width="320" Height="56">
-                    <Polygon Points="{Binding DownSparklineArea}" Fill="{DynamicResource SparkFill}"/>
-                    <Polyline Points="{Binding UpSparklinePoints}" Stroke="{DynamicResource Sky}" StrokeThickness="1.4" StrokeLineJoin="Round" Opacity="0.72"/>
-                    <Polyline Points="{Binding DownSparklinePoints}" Stroke="{DynamicResource Mint}" StrokeThickness="2" StrokeLineJoin="Round"/>
-                  </Canvas>
-                </Viewbox>
-                <Grid Margin="26,18,26,22">
+            <TextBlock Text="仪表盘" Style="{StaticResource PageTitle}" Margin="0,0,0,12"/>
+            <Border Grid.Row="1" Style="{StaticResource Surface}" Padding="0" CornerRadius="20" Background="{DynamicResource HeroBackground}" BorderBrush="{DynamicResource GlassRim}">
+              <Grid SizeChanged="OnHeroSizeChanged">
+                <Border CornerRadius="19" IsHitTestVisible="False">
+                  <Border.Background>
+                    <RadialGradientBrush Center="0.84,0.4" GradientOrigin="0.84,0.4" RadiusX="0.57" RadiusY="1.1">
+                      <GradientStop Color="{DynamicResource Ambient}"/>
+                      <GradientStop Color="#00000000" Offset="1"/>
+                    </RadialGradientBrush>
+                  </Border.Background>
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Opacity" Value="0.54"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter Property="Opacity" Value="1"/></DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                </Border>
+                <Border CornerRadius="19" Background="{StaticResource SkyBloom}" Opacity="0.42" IsHitTestVisible="False"/>
+                <Grid Margin="24,20,24,20">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center" Margin="0,0,15,0">
                     <StackPanel Orientation="Horizontal">
@@ -349,28 +404,29 @@
                     <TextBlock Text="{Binding EngineMessage}" Style="{StaticResource Caption}" Foreground="{DynamicResource HeroSub}"/>
                   </StackPanel>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <Button Command="{Binding ToggleCommand}" Cursor="Hand" AutomationProperties.Name="{Binding PowerLabel}"
-                        Background="{DynamicResource PrimaryBg}" Foreground="{DynamicResource PrimaryInk}"
-                        BorderThickness="0" Padding="24,11" FontSize="14" FontWeight="SemiBold">
+                    <Button Command="{Binding ToggleCommand}" Cursor="Hand"
+                        ToolTip="{Binding PowerLabel}" AutomationProperties.Name="{Binding PowerLabel}"
+                        Background="{DynamicResource AccentGlassBg}" BorderBrush="{DynamicResource AccentGlassEdge}"
+                        Foreground="{DynamicResource Mint}" BorderThickness="1" Width="56" Height="56">
                       <Button.Template>
                         <ControlTemplate TargetType="Button">
-                          <Border x:Name="Pill" Background="{TemplateBinding Background}" CornerRadius="22" Padding="{TemplateBinding Padding}">
+                          <Border x:Name="Pill" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                              BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="16">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                           </Border>
                           <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Opacity" Value="0.9"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentGlassHover}"/></Trigger>
                             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Pill" Property="Opacity" Value="0.8"/></Trigger>
-                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Pill" Property="Opacity" Value="0.55"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Pill" Property="Opacity" Value="0.5"/></Trigger>
                           </ControlTemplate.Triggers>
                         </ControlTemplate>
                       </Button.Template>
-                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Control Style="{StaticResource Spinner}" Foreground="{DynamicResource PrimaryInk}"
+                      <Grid>
+                        <Control Style="{StaticResource Spinner}" Width="20" Height="20" Margin="0" Foreground="{DynamicResource Mint}"
                             Visibility="{Binding IsToggling, Converter={StaticResource VisibleWhenTrue}}"/>
-                        <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconPower}" Width="16" Height="16" Margin="0,0,8,0" Stroke="{DynamicResource PrimaryInk}"
+                        <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconPower}" Width="24" Height="24" StrokeThickness="2.1" Stroke="{DynamicResource Mint}"
                             Visibility="{Binding IsToggling, Converter={StaticResource CollapsedWhenTrue}}"/>
-                        <TextBlock Text="{Binding PowerLabel}" VerticalAlignment="Center"/>
-                      </StackPanel>
+                      </Grid>
                     </Button>
                     <ui:Button Command="{Binding RecoverCommand}" Margin="0,8,0,0" HorizontalAlignment="Stretch"
                         Visibility="{Binding IsBlocked, Converter={StaticResource VisibleWhenTrue}}"
@@ -385,14 +441,9 @@
                 </Grid>
               </Grid>
             </Border>
-            <Border Grid.Row="2" Style="{StaticResource Surface}" Padding="20,15" Margin="0,14,0,0">
+            <Border Grid.Row="2" Style="{StaticResource DashboardCard}" Padding="18,13" Margin="0,11,0,0">
               <StackPanel>
-                <DockPanel Margin="0,0,0,13">
-                  <Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource MintSoft}" Margin="0,0,10,0" VerticalAlignment="Center">
-                    <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconGlobe}" Width="16" Height="16" Stroke="{DynamicResource Mint}"/>
-                  </Border>
-                  <TextBlock Text="当前节点" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
-                </DockPanel>
+                <TextBlock Text="当前节点" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
                 <ToggleButton x:Name="NodeButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="{DynamicResource Field}"
                     Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Stroke}" Height="46" Padding="14,0"
                     IsEnabled="{Binding HasNodes}" PreviewKeyDown="OnNodeButtonKey" Click="OnDropdown"
@@ -400,7 +451,7 @@
                   <ToggleButton.Template>
                     <ControlTemplate TargetType="ToggleButton">
                       <Border x:Name="NodeField" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                          CornerRadius="7" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                          CornerRadius="14" BorderThickness="1" Padding="{TemplateBinding Padding}">
                         <ContentPresenter/>
                       </Border>
                       <ControlTemplate.Triggers>
@@ -433,51 +484,69 @@
                 </DockPanel>
               </StackPanel>
             </Border>
-            <UniformGrid Grid.Row="3" Columns="3" Margin="-7,14,-7,0">
-              <Border Style="{StaticResource Surface}" Margin="7,0" Padding="18,16">
+            <UniformGrid Grid.Row="3" Columns="3" Margin="-6,11,-6,0">
+              <Border Style="{StaticResource DashboardCard}" Margin="6,0" Padding="16,13">
                 <StackPanel>
                   <StackPanel Orientation="Horizontal">
-                    <Border Width="26" Height="26" CornerRadius="13" Background="{DynamicResource SkySoft}" Margin="0,0,8,0" VerticalAlignment="Center">
-                      <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconActivity}" Width="14" Height="14" Stroke="{DynamicResource Sky}"/>
-                    </Border>
-                    <ui:Button Click="OnConnections" FontSize="13" Padding="6,1" MinHeight="22"
+                    <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconActivity}" Width="14" Height="14" Stroke="{DynamicResource Sky}" Margin="0,0,7,0"/>
+                    <ui:Button Click="OnConnections" FontSize="12" Padding="8,2" MinHeight="24"
                         IsEnabled="{Binding IsActive}" ToolTip="查看当前连接和分应用流量">
                       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="活跃连接" VerticalAlignment="Center"/>
-                        <ui:SymbolIcon Symbol="ChevronRight24" FontSize="12" Margin="3,1,0,0" VerticalAlignment="Center"/>
+                        <ui:SymbolIcon Symbol="ChevronRight24" FontSize="11" Margin="3,1,0,0" VerticalAlignment="Center"/>
                       </StackPanel>
                     </ui:Button>
                   </StackPanel>
                   <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,10,0,0">
-                    <TextBlock Text="{Binding ConnectionCount}" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                    <TextBlock Text="{Binding ConnectionCount}" Typography.NumeralAlignment="Tabular" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
                   </Viewbox>
                   <TextBlock Text="实时会话" Style="{StaticResource Caption}" FontSize="12" Margin="0,4,0,0"/>
                 </StackPanel>
               </Border>
-              <Border Style="{StaticResource Surface}" Margin="7,0" Padding="18,16">
+              <Border Style="{StaticResource DashboardCard}" Margin="6,0" Padding="16,13">
                 <StackPanel>
-                  <StackPanel Orientation="Horizontal">
-                    <Border Width="26" Height="26" CornerRadius="13" Background="{DynamicResource MintSoft}" Margin="0,0,8,0" VerticalAlignment="Center">
-                      <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconArrowDown}" Width="13" Height="13" Stroke="{DynamicResource Mint}"/>
-                    </Border>
-                    <TextBlock Text="下载" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
-                  </StackPanel>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconArrowDown}" Width="13" Height="13" Stroke="{DynamicResource Mint}" Margin="0,0,6,0"/>
+                      <TextBlock Text="下载" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <Viewbox Grid.Column="1" HorizontalAlignment="Right" MaxWidth="62" Height="22" Stretch="Fill" Margin="4,0,0,0" IsHitTestVisible="False"
+                        Visibility="{Binding IsActive, Converter={StaticResource VisibleWhenTrue}}">
+                      <Canvas Width="320" Height="56">
+                        <Path Data="{Binding DownSparklinePoints}" Stroke="{DynamicResource Mint}" StrokeThickness="6" StrokeLineJoin="Round"/>
+                      </Canvas>
+                    </Viewbox>
+                  </Grid>
                   <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,10,0,0">
-                    <TextBlock Text="{Binding DownSpeed}" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                    <TextBlock Text="{Binding DownSpeed}" Typography.NumeralAlignment="Tabular" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
                   </Viewbox>
                   <TextBlock Text="{Binding Download, StringFormat='累计 {0}'}" Style="{StaticResource Caption}" FontSize="12" Margin="0,4,0,0"/>
                 </StackPanel>
               </Border>
-              <Border Style="{StaticResource Surface}" Margin="7,0" Padding="18,16">
+              <Border Style="{StaticResource DashboardCard}" Margin="6,0" Padding="16,13">
                 <StackPanel>
-                  <StackPanel Orientation="Horizontal">
-                    <Border Width="26" Height="26" CornerRadius="13" Background="{DynamicResource SkySoft}" Margin="0,0,8,0" VerticalAlignment="Center">
-                      <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconArrowUp}" Width="13" Height="13" Stroke="{DynamicResource Sky}"/>
-                    </Border>
-                    <TextBlock Text="上传" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
-                  </StackPanel>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconArrowUp}" Width="13" Height="13" Stroke="{DynamicResource Sky}" Margin="0,0,6,0"/>
+                      <TextBlock Text="上传" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <Viewbox Grid.Column="1" HorizontalAlignment="Right" MaxWidth="62" Height="22" Stretch="Fill" Margin="4,0,0,0" IsHitTestVisible="False"
+                        Visibility="{Binding IsActive, Converter={StaticResource VisibleWhenTrue}}">
+                      <Canvas Width="320" Height="56">
+                        <Path Data="{Binding UpSparklinePoints}" Stroke="{DynamicResource Sky}" StrokeThickness="6" StrokeLineJoin="Round"/>
+                      </Canvas>
+                    </Viewbox>
+                  </Grid>
                   <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,10,0,0">
-                    <TextBlock Text="{Binding UpSpeed}" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                    <TextBlock Text="{Binding UpSpeed}" Typography.NumeralAlignment="Tabular" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
                   </Viewbox>
                   <TextBlock Text="{Binding Upload, StringFormat='累计 {0}'}" Style="{StaticResource Caption}" FontSize="12" Margin="0,4,0,0"/>
                 </StackPanel>
@@ -497,25 +566,24 @@
           <Border Grid.Row="1" Style="{StaticResource Surface}" Margin="0,12,0,0" Padding="14,12">
             <StackPanel>
               <DockPanel>
-                <ui:Button DockPanel.Dock="Right" Appearance="Primary"
+                <ui:Button DockPanel.Dock="Right" Style="{StaticResource IconAddButton}"
                     Click="OnAddStrategyGroup" IsEnabled="{Binding CanManageSubscriptions}" Margin="8,0,0,0"
-                    AutomationProperties.Name="新建策略组">
-                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                    ToolTip="新建策略组" AutomationProperties.Name="新建策略组">
+                  <Grid>
+                    <Control Style="{StaticResource Spinner}" Margin="0" Foreground="{DynamicResource Mint}"
                         Visibility="{Binding IsSavingGroup, Converter={StaticResource VisibleWhenTrue}}"/>
-                    <ui:SymbolIcon Symbol="Add24" FontSize="15" Margin="0,0,6,0"
+                    <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconPlus}" Width="16" Height="16" Stroke="{DynamicResource Mint}" StrokeThickness="2"
                         Visibility="{Binding IsSavingGroup, Converter={StaticResource CollapsedWhenTrue}}"/>
-                    <TextBlock Text="新建策略组" VerticalAlignment="Center"/>
-                  </StackPanel>
+                  </Grid>
                 </ui:Button>
                 <ui:Button DockPanel.Dock="Right"
                     Click="OnImportStrategyGroup" IsEnabled="{Binding CanManageSubscriptions}"
                     Visibility="{Binding HasOtherPresetGroups, Converter={StaticResource VisibleWhenTrue}}"
-                    AutomationProperties.Name="从其他预设添加">
+                    ToolTip="从其他预设添加策略组" AutomationProperties.Name="导入预设">
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
                         Visibility="{Binding IsImportingGroup, Converter={StaticResource VisibleWhenTrue}}"/>
-                    <TextBlock Text="从其他预设添加" VerticalAlignment="Center"/>
+                    <TextBlock Text="导入预设" VerticalAlignment="Center"/>
                   </StackPanel>
                 </ui:Button>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -578,15 +646,19 @@
           </Border>
           <StackPanel Grid.Row="2" Margin="0,12,0,8">
           <DockPanel>
-            <ui:Button DockPanel.Dock="Right" Appearance="Primary" Command="{Binding TestAllCommand}" Margin="8,0,0,0"
-                AutomationProperties.Name="{Binding BatchLabel}">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+            <ui:Button DockPanel.Dock="Right" Style="{StaticResource IconAddButton}" Command="{Binding TestAllCommand}" Margin="8,0,0,0"
+                ToolTip="{Binding BatchLabel}" AutomationProperties.Name="{Binding BatchLabel}">
+              <Grid>
+                <Control Style="{StaticResource Spinner}" Margin="0" Foreground="{DynamicResource Mint}"
                     Visibility="{Binding IsTestingAll, Converter={StaticResource VisibleWhenTrue}}"/>
-                <TextBlock Text="{Binding BatchLabel}" VerticalAlignment="Center"/>
-              </StackPanel>
+                <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconZap}" Width="16" Height="16" Stroke="{DynamicResource Mint}"
+                    Visibility="{Binding IsTestingAll, Converter={StaticResource CollapsedWhenTrue}}"/>
+              </Grid>
             </ui:Button>
-            <ui:Button DockPanel.Dock="Right" Content="定位当前" Click="OnLocateNode" Margin="8,0,0,0"/>
+            <ui:Button DockPanel.Dock="Right" Style="{StaticResource IconToolButton}" Click="OnLocateNode" Margin="8,0,0,0"
+                ToolTip="定位当前节点" AutomationProperties.Name="定位当前">
+              <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconLocate}" Width="16" Height="16" Stroke="{DynamicResource Ink}"/>
+            </ui:Button>
             <Grid>
               <TextBox x:Name="NodeSearch" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" Padding="34,0,10,0"
                   AutomationProperties.Name="搜索节点" ToolTip="搜索节点或协议"/>
@@ -634,31 +706,42 @@
 
         <Grid Visibility="{Binding AppsVisible, Converter={StaticResource VisibleWhenTrue}}">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <StackPanel>
-            <TextBlock Text="代理应用" Style="{StaticResource PageTitle}"/>
-            <TextBlock Text="{Binding AppHint}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,6,0,0"/>
-          </StackPanel>
-          <StackPanel Grid.Row="1" Margin="0,14,0,12">
-          <WrapPanel IsEnabled="{Binding CanEditApps}">
-            <ui:Button Appearance="Primary" Click="OnRunningApp" Margin="0,0,8,0"
-                AutomationProperties.Name="添加运行中的应用">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
-                    Visibility="{Binding IsLoadingRunningApps, Converter={StaticResource VisibleWhenTrue}}"/>
-                <ui:SymbolIcon Symbol="Add24" FontSize="16" Margin="0,0,7,0"
-                    Visibility="{Binding IsLoadingRunningApps, Converter={StaticResource CollapsedWhenTrue}}"/>
-                <TextBlock Text="添加运行中的应用" VerticalAlignment="Center"/>
-              </StackPanel>
-            </ui:Button>
-            <ui:Button Content="选择 EXE" Icon="{ui:SymbolIcon FolderOpen24}" Click="OnBrowseApp"/>
-          </WrapPanel>
-          <DockPanel Margin="0,8,0,0">
-            <CheckBox DockPanel.Dock="Right" Content="只看独立线路" IsChecked="{Binding IndependentOnly}" VerticalAlignment="Center" Margin="14,0,0,0"/>
-            <TextBlock Text="搜索应用" VerticalAlignment="Center" Margin="0,0,10,0"/>
-            <TextBox x:Name="AppSearchBox" Text="{Binding AppSearch, UpdateSourceTrigger=PropertyChanged}"
-                AutomationProperties.Name="搜索应用、路径或线路" ToolTip="搜索应用、路径或线路"/>
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding CanEditApps}">
+              <ui:Button Style="{StaticResource IconAddButton}" Click="OnAppsAddMenu"
+                  ToolTip="添加应用" AutomationProperties.Name="添加应用">
+                <Grid>
+                  <Control Style="{StaticResource Spinner}" Margin="0" Foreground="{DynamicResource Mint}"
+                      Visibility="{Binding IsLoadingRunningApps, Converter={StaticResource VisibleWhenTrue}}"/>
+                  <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconPlus}" Width="16" Height="16" Stroke="{DynamicResource Mint}" StrokeThickness="2"
+                      Visibility="{Binding IsLoadingRunningApps, Converter={StaticResource CollapsedWhenTrue}}"/>
+                </Grid>
+              </ui:Button>
+            </StackPanel>
+            <StackPanel Margin="0,0,12,0">
+              <TextBlock Text="代理应用" Style="{StaticResource PageTitle}"/>
+              <TextBlock Text="{Binding AppHint}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,5,0,0"/>
+            </StackPanel>
           </DockPanel>
-          </StackPanel>
+          <DockPanel Grid.Row="1" Margin="0,12,0,12">
+            <CheckBox DockPanel.Dock="Right" Content="只看独立线路" IsChecked="{Binding IndependentOnly}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            <Grid>
+              <TextBox x:Name="AppSearchBox" Text="{Binding AppSearch, UpdateSourceTrigger=PropertyChanged}" Padding="34,0,10,0"
+                  AutomationProperties.Name="搜索应用、路径或线路" ToolTip="搜索应用、路径或线路"/>
+              <ui:SymbolIcon Symbol="Search24" FontSize="16" Foreground="{DynamicResource Muted}"
+                  HorizontalAlignment="Left" Margin="11,0,0,0" IsHitTestVisible="False"/>
+              <TextBlock Text="搜索应用、路径或线路" IsHitTestVisible="False" VerticalAlignment="Center" Margin="36,0,0,0">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Text, ElementName=AppSearchBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+            </Grid>
+          </DockPanel>
           <Border Grid.Row="2" Style="{StaticResource Surface}" Padding="8">
             <Grid>
               <ScrollViewer Style="{StaticResource PageScroll}">
@@ -692,20 +775,25 @@
         </Grid>
 
         <Grid Visibility="{Binding SubnetVisible, Converter={StaticResource VisibleWhenTrue}}">
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <StackPanel>
-            <TextBlock Text="网段分流" Style="{StaticResource PageTitle}"/>
-            <TextBlock Text="开关即时生效，启动时自动恢复已启用的网段规则。" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,6,0,0"/>
-          </StackPanel>
-          <WrapPanel Grid.Row="1" Margin="0,14,0,12">
-            <ui:Button Content="添加网段" Icon="{ui:SymbolIcon Add24}" Appearance="Primary" Click="OnAddRule" Margin="0,0,8,0"/>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0"
-                Visibility="{Binding IsApplyingSubnet, Converter={StaticResource VisibleWhenTrue}}">
-              <Control Style="{StaticResource Spinner}" Foreground="{DynamicResource Mint}"/>
-              <TextBlock Text="正在应用规则…" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <DockPanel Margin="0,0,0,14">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0"
+                  Visibility="{Binding IsApplyingSubnet, Converter={StaticResource VisibleWhenTrue}}">
+                <Control Style="{StaticResource Spinner}" Foreground="{DynamicResource Mint}"/>
+                <TextBlock Text="正在应用…" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+              </StackPanel>
+              <ui:Button Style="{StaticResource IconAddButton}" Click="OnAddRule"
+                  ToolTip="添加网段规则" AutomationProperties.Name="添加网段">
+                <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconPlus}" Width="16" Height="16" Stroke="{DynamicResource Mint}" StrokeThickness="2"/>
+              </ui:Button>
             </StackPanel>
-          </WrapPanel>
-          <Border Grid.Row="2" Style="{StaticResource Surface}" Padding="8">
+            <StackPanel Margin="0,0,12,0">
+              <TextBlock Text="网段分流" Style="{StaticResource PageTitle}"/>
+              <TextBlock Text="开关即时生效，启动时自动恢复已启用的网段规则。" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,5,0,0"/>
+            </StackPanel>
+          </DockPanel>
+          <Border Grid.Row="1" Style="{StaticResource Surface}" Padding="8">
             <Grid>
               <ScrollViewer Style="{StaticResource PageScroll}">
                 <ItemsControl x:Name="RulesList" Margin="0,0,10,0" ItemsSource="{Binding Rules}">
@@ -733,7 +821,7 @@
               </StackPanel>
             </Grid>
           </Border>
-          <TextBlock Grid.Row="3" Text="{Binding SubnetStatus}" Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+          <TextBlock Grid.Row="2" Text="{Binding SubnetStatus}" Style="{StaticResource Caption}" Margin="0,10,0,0"/>
         </Grid>
 
         <ScrollViewer Style="{StaticResource PageScroll}" Margin="0,0,-18,0" Visibility="{Binding SettingsVisible, Converter={StaticResource VisibleWhenTrue}}">
@@ -833,23 +921,16 @@
             <Border Style="{StaticResource Surface}" Margin="0,14,0,0">
               <StackPanel IsEnabled="{Binding CanManageSubscriptions}">
                 <DockPanel>
-                  <ui:Button DockPanel.Dock="Right" Click="OnBrowseSubscription" Margin="8,0,0,0"
-                      AutomationProperties.Name="导入本地文件">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                      <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
-                          Visibility="{Binding IsImportingSubscription, Converter={StaticResource VisibleWhenTrue}}"/>
-                      <TextBlock Text="导入本地文件" VerticalAlignment="Center"/>
-                    </StackPanel>
-                  </ui:Button>
-                  <ui:Button DockPanel.Dock="Right" Appearance="Primary" Click="OnEditSubscription"
-                      AutomationProperties.Name="添加远程订阅">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                      <Control Style="{StaticResource Spinner}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ui:Button}}"
+                  <ui:Button DockPanel.Dock="Right" Style="{StaticResource IconAddButton}" Click="OnSubscriptionAddMenu"
+                      ToolTip="添加订阅" AutomationProperties.Name="添加订阅">
+                    <Grid>
+                      <Control Style="{StaticResource Spinner}" Margin="0" Foreground="{DynamicResource Mint}"
                           Visibility="{Binding IsAddingSubscription, Converter={StaticResource VisibleWhenTrue}}"/>
-                      <ui:SymbolIcon Symbol="Add24" FontSize="16" Margin="0,0,7,0"
+                      <Control Style="{StaticResource Spinner}" Margin="0" Foreground="{DynamicResource Mint}"
+                          Visibility="{Binding IsImportingSubscription, Converter={StaticResource VisibleWhenTrue}}"/>
+                      <Path Style="{StaticResource VecIcon}" Data="{StaticResource IconPlus}" Width="16" Height="16" Stroke="{DynamicResource Mint}" StrokeThickness="2"
                           Visibility="{Binding IsAddingSubscription, Converter={StaticResource CollapsedWhenTrue}}"/>
-                      <TextBlock Text="添加远程订阅" VerticalAlignment="Center"/>
-                    </StackPanel>
+                    </Grid>
                   </ui:Button>
                   <TextBlock Text="订阅" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                 </DockPanel>
@@ -985,7 +1066,8 @@
             </Border>
           </StackPanel>
         </ScrollViewer>
-        <Border Grid.Row="1" Margin="0,11,0,0" Padding="9,5" CornerRadius="6" Background="{DynamicResource Rail}">
+        <Border Grid.Row="1" Margin="0,11,0,0" Padding="10,6" CornerRadius="10" Background="{DynamicResource RailBase}"
+            BorderBrush="{DynamicResource ButtonBorder}" BorderThickness="1">
           <DockPanel>
             <ui:SymbolIcon Symbol="Info24" FontSize="15" Margin="0,0,8,0" Foreground="{DynamicResource Muted}"/>
             <TextBlock Text="{Binding Status}" ToolTip="{Binding Status}" Style="{StaticResource Caption}" MaxHeight="38"

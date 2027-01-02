@@ -439,9 +439,9 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
     public string Download => demo ? "1.42 GiB" : FormatBytes(session.Traffic.Download);
     public string UpSpeed => demo ? "1.8 MB/s" : FormatSpeed(upSpeedBps);
     public string DownSpeed => demo ? "14.6 MB/s" : FormatSpeed(downSpeedBps);
-    public System.Windows.Media.PointCollection DownSparklinePoints => BuildSparkline(downHistory, 320, 56, closed: false);
-    public System.Windows.Media.PointCollection DownSparklineArea => BuildSparkline(downHistory, 320, 56, closed: true);
-    public System.Windows.Media.PointCollection UpSparklinePoints => BuildSparkline(upHistory, 320, 56, closed: false);
+    public System.Windows.Media.StreamGeometry DownSparklinePoints => BuildSparkline(downHistory, 320, 56, closed: false);
+    public System.Windows.Media.StreamGeometry DownSparklineArea => BuildSparkline(downHistory, 320, 56, closed: true);
+    public System.Windows.Media.StreamGeometry UpSparklinePoints => BuildSparkline(upHistory, 320, 56, closed: false);
 
     public string Theme
     {
@@ -1452,27 +1452,41 @@ public sealed class ViewModel : Bindable, IAsyncDisposable
         lastTrafficAt = now;
     }
 
-    private System.Windows.Media.PointCollection BuildSparkline(long[] samples, double width, double height, bool closed)
+    private System.Windows.Media.StreamGeometry BuildSparkline(long[] samples, double width, double height, bool closed)
     {
         if (demo && downHistory[0] == 0) UpdateTrafficSpeed();
-        var points = new System.Windows.Media.PointCollection();
+        var curve = new System.Windows.Media.StreamGeometry();
+        using var context = curve.Open();
+        var previous = new System.Windows.Point();
         var n = samples.Length;
         long max = 1024;
         for (var i = 0; i < n; i++)
         {
             if (samples[i] > max) max = samples[i];
         }
-        if (closed) points.Add(new System.Windows.Point(0, height));
+
         for (var i = 0; i < n; i++)
         {
             var idx = demo ? i : (historyCursor + i) % n;
             var x = width * i / (n - 1);
             var ratio = Math.Clamp((double)samples[idx] / max, 0, 1);
             var y = height - 4 - ratio * (height - 10);
-            points.Add(new System.Windows.Point(x, y));
+            var current = new System.Windows.Point(x, y);
+            if (i == 0) context.BeginFigure(current, closed, closed);
+            else
+            {
+                // Horizontal tangents keep the curve within each pair of measured values.
+                var mid = (previous.X + x) / 2;
+                context.BezierTo(new(mid, previous.Y), new(mid, y), current, true, true);
+            }
+            previous = current;
         }
-        if (closed) points.Add(new System.Windows.Point(width, height));
-        return points;
+        if (closed)
+        {
+            context.LineTo(new(width, height), false, false);
+            context.LineTo(new(0, height), false, false);
+        }
+        return curve;
     }
 
     internal static string FormatSpeed(long bps)

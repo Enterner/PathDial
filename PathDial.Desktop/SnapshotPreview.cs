@@ -18,6 +18,7 @@ internal static class SnapshotPreview
     internal static void Run(string outputDirectory)
     {
         Directory.CreateDirectory(outputDirectory);
+        ThemeManager.Apply(ThemeManager.Graphite);
         RenderMainWindowPages(outputDirectory);
         RenderElement(BuildUpdateProgressCard(), 640, null, Path.Combine(outputDirectory, "win_update_progress.png"));
         RenderElement(BuildNodePickerPreview(), 580, null, Path.Combine(outputDirectory, "win_select_all.png"));
@@ -91,6 +92,8 @@ internal static class SnapshotPreview
                 }
             }
             RenderElement(host, 1120, 740, Path.Combine(outputDirectory, fileName));
+            if (index == 0)
+                RenderElement(host, (int)window.MinWidth, (int)window.MinHeight, Path.Combine(outputDirectory, "win_dashboard_compact.png"));
         }
 
         // Render dashboard in all 3 built-in themes (fresh window per theme so DynamicResource resolves cleanly off-screen)

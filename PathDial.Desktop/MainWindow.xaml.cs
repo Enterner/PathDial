@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using PathDial.Core;
@@ -28,6 +29,37 @@ public partial class MainWindow : FluentWindow
     private bool canClose;
     private bool returnFocus;
     private long popupClosedAt;
+
+    private void OnHeroSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Keep both chart strokes within the inside edge of the rounded card.
+        ((FrameworkElement)sender).Clip = new RectangleGeometry(new Rect(e.NewSize), 23, 23);
+    }
+
+    private void OnNavigationChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || !SystemParameters.ClientAreaAnimation ||
+            e.RemovedItems.Count != 1 || e.RemovedItems[0] is not ListBoxItem previous ||
+            e.AddedItems.Count != 1 || e.AddedItems[0] is not ListBoxItem next ||
+            !previous.IsVisible || !next.IsVisible ||
+            next.Template?.FindName("NavBackground", next) is not Border pill) return;
+
+        var offset = previous.TranslatePoint(new Point(), next).Y;
+        var move = new DoubleAnimation(offset, 0, TimeSpan.FromMilliseconds(260))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        var stretch = new DoubleAnimation(1, 1.14, TimeSpan.FromMilliseconds(110))
+        {
+            AutoReverse = true, FillBehavior = FillBehavior.Stop
+        };
+        var scale = new ScaleTransform();
+        var slide = new TranslateTransform();
+        pill.RenderTransform = new TransformGroup { Children = { scale, slide } };
+        slide.BeginAnimation(TranslateTransform.YProperty, move);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, stretch);
+    }
 
     internal MainWindow(ViewModel model, bool demo, bool startHidden = false, bool headless = false)
     {
@@ -52,6 +84,13 @@ public partial class MainWindow : FluentWindow
         NodePopup.DataContext = model;
         NodePopup.CustomPopupPlacementCallback = PositionPopup;
         if (headless) return;
+        if (!SystemParameters.HighContrast)
+        {
+            if (Wpf.Ui.Controls.WindowBackdrop.IsSupported(Wpf.Ui.Controls.WindowBackdropType.Acrylic))
+                WindowBackdropType = Wpf.Ui.Controls.WindowBackdropType.Acrylic;
+            else if (Wpf.Ui.Controls.WindowBackdrop.IsSupported(Wpf.Ui.Controls.WindowBackdropType.Mica))
+                WindowBackdropType = Wpf.Ui.Controls.WindowBackdropType.Mica;
+        }
         trayMenu = new Forms.ContextMenuStrip();
         trayMenu.Items.Add("打开 PathDial", null, (_, _) => Dispatcher.Invoke(ShowWindow));
         trayMenu.Items.Add("开启或断开代理", null, (_, _) => Dispatcher.Invoke(() =>
@@ -677,6 +716,34 @@ public partial class MainWindow : FluentWindow
 
     private void OnNodeScroll(object sender, ScrollChangedEventArgs args) =>
         _ = Dispatcher.InvokeAsync(UpdateViewport, DispatcherPriority.Background);
+
+    private void OnAppsAddMenu(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        var running = new MenuItem { Header = "添加运行中的应用" };
+        running.Click += OnRunningApp;
+        var browse = new MenuItem { Header = "选择本地 EXE" };
+        browse.Click += OnBrowseApp;
+        menu.Items.Add(running);
+        menu.Items.Add(browse);
+        menu.PlacementTarget = sender as UIElement;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void OnSubscriptionAddMenu(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        var remote = new MenuItem { Header = "添加远程订阅" };
+        remote.Click += OnEditSubscription;
+        var local = new MenuItem { Header = "导入本地文件" };
+        local.Click += OnBrowseSubscription;
+        menu.Items.Add(remote);
+        menu.Items.Add(local);
+        menu.PlacementTarget = sender as UIElement;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
 
     private void OnSelectTheme(object sender, RoutedEventArgs e)
     {

@@ -30,6 +30,10 @@
   <Geometry x:Key="IconArrowUp">M12,19 V5 M6.5,10.5 L12,5 L17.5,10.5</Geometry>
   <Geometry x:Key="IconOutlet">M4.5,12.5 A10.5,10.5 0 0,1 19.5,12.5 M8,16 A5.5,5.5 0 0,1 16,16 M12,19.2 A0.8,0.8 0 1,0 12,20.8 A0.8,0.8 0 1,0 12,19.2</Geometry>
   <Geometry x:Key="IconPower">M18,6.8 A8.2,8.2 0 1,1 6,6.8 M12,3 V11</Geometry>
+  <Geometry x:Key="IconPlus">M12,5 V19 M5,12 H19</Geometry>
+  <Geometry x:Key="IconFolder">M3,7 A2,2 0 0,1 5,5 H9 L11,7 H19 A2,2 0 0,1 21,9 V17 A2,2 0 0,1 19,19 H5 A2,2 0 0,1 3,17 Z</Geometry>
+  <Geometry x:Key="IconLocate">M12,2 V5 M12,19 V22 M2,12 H5 M19,12 H22 M12,7 A5,5 0 1,0 12,17 A5,5 0 1,0 12,7 M12,11 A1,1 0 1,0 12,13 A1,1 0 1,0 12,11</Geometry>
+  <Geometry x:Key="IconZap">M13,2 L4,14 H11 L10,22 L20,10 H13 Z</Geometry>
   <Style x:Key="VecIcon" TargetType="Path">
     <Setter Property="Width" Value="18"/>
     <Setter Property="Height" Value="18"/>
@@ -90,9 +94,89 @@
     </Setter>
   </Style>
   <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-    <Setter Property="MinHeight" Value="36"/>
-    <Setter Property="Padding" Value="14,6"/>
-    <Setter Property="CornerRadius" Value="10"/>
+    <Setter Property="MinHeight" Value="34"/>
+    <Setter Property="Padding" Value="13,6"/>
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Background" Value="{DynamicResource ButtonBg}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorder}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ui:Button">
+          <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+              BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
+              Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="Appearance" Value="Primary">
+              <Setter Property="Background" Value="{DynamicResource PrimaryBg}"/>
+              <Setter Property="Foreground" Value="{DynamicResource PrimaryInk}"/>
+              <Setter Property="BorderBrush" Value="Transparent"/>
+            </Trigger>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="IsMouseOver" Value="True"/>
+                <Condition Property="Appearance" Value="Secondary"/>
+              </MultiTrigger.Conditions>
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHover}"/>
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ButtonHoverBorder}"/>
+            </MultiTrigger>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="IsMouseOver" Value="True"/>
+                <Condition Property="Appearance" Value="Primary"/>
+              </MultiTrigger.Conditions>
+              <Setter TargetName="Bd" Property="Opacity" Value="0.9"/>
+            </MultiTrigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Bd" Property="Opacity" Value="0.82"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="IconAddButton" TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+    <Setter Property="Width" Value="34"/>
+    <Setter Property="Height" Value="34"/>
+    <Setter Property="MinHeight" Value="34"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="Background" Value="{DynamicResource AccentGlassBg}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentGlassEdge}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Mint}"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{DynamicResource AccentGlassHover}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="IconToolButton" TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+    <Setter Property="Width" Value="34"/>
+    <Setter Property="Height" Value="34"/>
+    <Setter Property="MinHeight" Value="34"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="CornerRadius" Value="8"/>
+  </Style>
+  <Style x:Key="GhostButton" TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+    <Setter Property="MinHeight" Value="24"/>
+    <Setter Property="Padding" Value="7,2"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      </Trigger>
+    </Style.Triggers>
   </Style>
   <Style x:Key="PageTitle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="25"/>
@@ -110,8 +194,8 @@
     <Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
   <Style x:Key="Surface" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource Panel}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Stroke}"/>
+    <Setter Property="Background" Value="{DynamicResource GlassBase}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource GlassRim}"/>
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="CornerRadius" Value="16"/>
     <Setter Property="Padding" Value="20"/>

@@ -22,13 +22,14 @@ public final class MainActivity extends Design implements Dial.Listener {
     private static final String[] TABS = {"连接", "节点", "应用", "订阅"};
     private static final int VPN = 1, DOCUMENT = 2, NOTIFY = 3, INSTALL_PERM = 4;
     private Dial dial;
-    private FrameLayout shell, navBar;
-    private View navScrim, navIndicator;
+    private FrameLayout shell, navBar, navContent;
+    private View navIndicator;
+    private FrostedBackdropView navBackdrop;
     private final ImageView[] navIcons = new ImageView[TABS.length];
     private final TextView[] navLabels = new TextView[TABS.length];
     private LinearLayout root, content;
     private TextView clock, up, down, downTotalView, upTotalView, testButton, presetButton, nodeDelay, nodeTitle, headline, updateSummaryView, updateButton;
-    private SparklineView sparkline;
+    private SparklineView downSparkline, upSparkline;
     private LinearLayout updateIdleBox, updateDownloadBox, updateBarTrack;
     private TextView updateDlTitle, updateDlPercent, updateDlSize, updateDlSpeed;
     private View updateBarFill, updateBarRest;
@@ -79,15 +80,23 @@ public final class MainActivity extends Design implements Dial.Listener {
         root.setGravity(Gravity.TOP);
         shell.addView(root, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
 
-        navScrim = new View(this);
-        shell.addView(navScrim, new FrameLayout.LayoutParams(MATCH_PARENT, dp(92), Gravity.BOTTOM));
-
         navBar = new FrameLayout(this);
-        navBar.setElevation(dp(12));
-        pad(navBar, 6, 6);
+        navBar.setElevation(dp(9));
+        navBar.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), view.getHeight() / 2f);
+            }
+        });
+        navBar.setClipToOutline(true);
+
+        navBackdrop = new FrostedBackdropView(root);
+        navBar.addView(navBackdrop, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+
+        navContent = new FrameLayout(this);
+        pad(navContent, 6, 6);
 
         navIndicator = new View(this);
-        navBar.addView(navIndicator, new FrameLayout.LayoutParams(0, MATCH_PARENT, Gravity.START | Gravity.CENTER_VERTICAL));
+        navContent.addView(navIndicator, new FrameLayout.LayoutParams(0, MATCH_PARENT, Gravity.START | Gravity.CENTER_VERTICAL));
 
         LinearLayout navRow = box(true);
         for (int i = 0; i < TABS.length; i++) {
@@ -106,10 +115,11 @@ public final class MainActivity extends Design implements Dial.Listener {
             click(item, () -> go(index));
             flex(navRow, item);
         }
-        navBar.addView(navRow, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
-        navBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            int innerW = (r - l) - navBar.getPaddingLeft() - navBar.getPaddingRight();
-            int innerH = (b - t) - navBar.getPaddingTop() - navBar.getPaddingBottom();
+        navContent.addView(navRow, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+        navBar.addView(navContent, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+        navContent.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int innerW = (r - l) - navContent.getPaddingLeft() - navContent.getPaddingRight();
+            int innerH = (b - t) - navContent.getPaddingTop() - navContent.getPaddingBottom();
             if (innerW > 0 && innerH > 0) {
                 int slot = innerW / TABS.length;
                 FrameLayout.LayoutParams ilp = (FrameLayout.LayoutParams) navIndicator.getLayoutParams();
@@ -120,6 +130,9 @@ public final class MainActivity extends Design implements Dial.Listener {
                     navIndicator.setTranslationX(tab * (float) slot);
                 }
             }
+        });
+        shell.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            if (navBackdrop != null) navBackdrop.invalidate();
         });
         FrameLayout.LayoutParams navLp = new FrameLayout.LayoutParams(MATCH_PARENT, dp(64), Gravity.BOTTOM);
         navLp.setMargins(dp(18), 0, dp(18), dp(14));
@@ -161,7 +174,8 @@ public final class MainActivity extends Design implements Dial.Listener {
         if (down != null) down.setText(Dial.formatSpeed(dial.downSpeed));
         if (downTotalView != null) downTotalView.setText("累计 " + Dial.formatBytes(dial.rxBytes));
         if (upTotalView != null) upTotalView.setText("累计 " + Dial.formatBytes(dial.txBytes));
-        if (sparkline != null) sparkline.setSamples(dial.downHistory, dial.upHistory, dial.historyCursor);
+        if (downSparkline != null) downSparkline.setSamples(dial.downHistory, dial.historyCursor);
+        if (upSparkline != null) upSparkline.setSamples(dial.upHistory, dial.historyCursor);
     }
 
     private final Runnable tick = new Runnable() {
@@ -200,45 +214,47 @@ public final class MainActivity extends Design implements Dial.Listener {
 
     private void syncChrome() {
         if (shell != null) shell.setBackgroundColor(BG);
-        if (navScrim != null) {
-            navScrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                    new int[]{(BG & 0x00ffffff) | 0xd6000000, BG & 0x00ffffff}));
-        }
-        if (navBar != null) {
-            int glassFill = (NAV_BG & 0x00ffffff) | (LIGHT_THEME ? 0xeb000000 : 0xd9000000);
-            navBar.setBackground(shape(glassFill, 28, LINE));
-        }
         if (navIndicator != null) {
-            navIndicator.setBackground(shape(ACTIVE, 22, 0));
+            navIndicator.setBackground(shape(LIGHT_THEME ? 0x182563eb : 0x21ffffff, 26, 0));
         }
+        if (navBackdrop != null) navBackdrop.invalidate();
         syncNav(false);
     }
 
     private void syncNav(boolean animate) {
-        if (navBar == null) return;
+        if (navContent == null) return;
         for (int i = 0; i < TABS.length; i++) {
             boolean activeTab = tab == i;
-            int color = activeTab ? MINT : SUB;
+            int color = activeTab ? MINT : (LIGHT_THEME ? 0xff475569 : 0xffc3cad4);
             navIcons[i].setImageDrawable(iconDrawable(i, 21, color));
             navLabels[i].setTextColor(color);
             navLabels[i].setTypeface(activeTab
                     ? android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
                     : android.graphics.Typeface.DEFAULT);
         }
-        int innerW = navBar.getWidth() - navBar.getPaddingLeft() - navBar.getPaddingRight();
+        int innerW = navContent.getWidth() - navContent.getPaddingLeft() - navContent.getPaddingRight();
         if (innerW > 0) {
             float targetX = tab * (innerW / (float) TABS.length);
             navIndicator.animate().cancel();
+            navIndicator.setScaleX(1f);
+            navIndicator.setScaleY(1f);
             if (animate) {
                 navIndicator.animate()
                         .translationX(targetX)
-                        .setDuration(260)
-                        .setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f))
+                        .setUpdateListener(animation -> {
+                            float progress = animation.getAnimatedFraction();
+                            float stretch = 4f * progress * (1f - progress);
+                            navIndicator.setScaleX(1f + 0.13f * stretch);
+                            navIndicator.setScaleY(1f - 0.06f * stretch);
+                        })
+                        .setDuration(300)
+                        .setInterpolator(new android.view.animation.PathInterpolator(0.22f, 0.82f, 0.26f, 1f))
                         .start();
             } else {
                 navIndicator.setTranslationX(targetX);
             }
         }
+        if (navBackdrop != null) navBackdrop.postInvalidate();
     }
 
     private void go(int index) {
@@ -292,8 +308,8 @@ public final class MainActivity extends Design implements Dial.Listener {
                 AppUpdate.Release release = dial.availableUpdate;
                 boolean hasUpdate = release != null;
                 updateButton.setText(hasUpdate ? "更新到 " + release.version : "检查更新");
-                updateButton.setTextColor(hasUpdate ? PRIMARY_TEXT : MINT);
-                updateButton.setBackground(shape(hasUpdate ? PRIMARY_BG : INSET, 14, 0));
+                updateButton.setTextColor(hasUpdate ? PRIMARY_TEXT : TEXT);
+                updateButton.setBackground(shape(hasUpdate ? PRIMARY_BG : INSET, 12, hasUpdate ? 0 : LINE));
                 loading(updateButton, dial.checkingUpdate);
             }
             return;
@@ -335,6 +351,7 @@ public final class MainActivity extends Design implements Dial.Listener {
     }
 
     private void updateProgress() {
+        if (navBackdrop != null) navBackdrop.invalidate();
         if (activityProgress == null) return;
         boolean active = !dial.busy.isEmpty()
                 || (tab == 2 && (loading || !scanning.isEmpty() || !dial.diagnosing.isEmpty()))
@@ -363,7 +380,7 @@ public final class MainActivity extends Design implements Dial.Listener {
         root.removeAllViews();
         connectionsButton = null;
         clock = up = down = downTotalView = upTotalView = nodeDelay = nodeTitle = testButton = presetButton = updateSummaryView = updateButton = null;
-        sparkline = null;
+        downSparkline = upSparkline = null;
         updateIdleBox = updateDownloadBox = updateBarTrack = null;
         updateDlTitle = updateDlPercent = updateDlSize = updateDlSpeed = null;
         updateBarFill = updateBarRest = null;
@@ -392,9 +409,9 @@ public final class MainActivity extends Design implements Dial.Listener {
             testButton = action(testText(), false, this::testVisible);
             top.addView(testButton);
         } else if (tab == 2) {
-            presetButton = withIcon(action(presetLabel(), false, this::openPresetManager), 9, true, MINT);
+            presetButton = withIcon(action(presetLabel(), false, this::openPresetManager), 9, true, SUB);
             top.addView(presetButton);
-        } else if (tab == 3) top.addView(loading(withIcon(action("添加", true, () -> edit(null, null)), 10, false, PRIMARY_TEXT), dial.working("import")));
+        } else if (tab == 3) top.addView(iconAction(10, false, this::openAddSubscriptionMenu, "添加订阅", dial.working("import")));
         add(root, top, 0);
         content = box(false);
         content.setGravity(Gravity.TOP);
@@ -430,9 +447,8 @@ public final class MainActivity extends Design implements Dial.Listener {
         boolean noNode = dial.node().isEmpty();
         boolean noApps = dial.apps().isEmpty();
 
-        // Modern Bento Hero Card: Status + Pill Toggle + Live Sparkline
-        LinearLayout hero = card(false, on);
-        pad(hero, 18, 16);
+        // Modern Bento Hero Card: Status + Action Toggle
+        LinearLayout hero = heroCard(on);
         LinearLayout heroTop = box(true);
         LinearLayout statusCol = box(false);
         LinearLayout badgeRow = box(true);
@@ -449,24 +465,26 @@ public final class MainActivity extends Design implements Dial.Listener {
         flex(heroTop, statusCol);
         gap(heroTop, 12);
 
-        String btnText = on ? "断开" : (noNode ? "添加订阅" : (noApps ? "选择应用" : "开启代理"));
-        TextView powerBtn = loading(action(shownBusy.isEmpty() ? btnText : shownBusy, !on, this::connect), !shownBusy.isEmpty());
-        powerBtn.setMinWidth(dp(96));
-        powerBtn.setMinHeight(dp(42));
-        if (on) {
-            powerBtn.setTextColor(TEXT);
-            powerBtn.setBackground(shape(INSET, 21, LINE));
+        String btnDesc = on ? "断开代理" : (noNode ? "添加订阅" : (noApps ? "选择应用" : "开启代理"));
+        FrameLayout powerBtn = new FrameLayout(this);
+        int glassFill = on ? INSET : ((MINT & 0x00ffffff) | (LIGHT_THEME ? 0x1a000000 : 0x26000000));
+        int glassEdge = on ? LINE : ((MINT & 0x00ffffff) | (LIGHT_THEME ? 0x48000000 : 0x58000000));
+        int iconTint = on ? TEXT : MINT;
+        powerBtn.setBackground(shape(glassFill, 15, glassEdge));
+        powerBtn.setContentDescription(btnDesc);
+        if (!shownBusy.isEmpty()) {
+            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+            bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(iconTint));
+            powerBtn.addView(bar, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
         } else {
-            powerBtn.setBackground(shape(PRIMARY_BG, 21, 0));
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER);
+            iv.setImageDrawable(iconDrawable(0, 23, iconTint));
+            powerBtn.addView(iv, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
         }
-        heroTop.addView(powerBtn);
+        click(powerBtn, this::connect);
+        heroTop.addView(powerBtn, dp(52), dp(52));
         add(hero, heroTop, 0);
-
-        sparkline = new SparklineView();
-        sparkline.setSamples(dial.downHistory, dial.upHistory, dial.historyCursor);
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(MATCH_PARENT, dp(52));
-        spLp.topMargin = dp(14);
-        hero.addView(sparkline, spLp);
 
         if (on) {
             LinearLayout heroFooter = box(true);
@@ -480,14 +498,19 @@ public final class MainActivity extends Design implements Dial.Listener {
         }
         add(content, hero, 4);
 
-        // 2-Column Bento Speed Tiles
+        // 2-Column Bento Speed Tiles (live sparklines appear only while connected)
         LinearLayout bentoRow = box(true);
         LinearLayout downTile = card(false, false);
         pad(downTile, 15, 13);
         LinearLayout downHead = box(true);
         downHead.addView(miniBadge(8, MINT));
         gap(downHead, 7);
-        downHead.addView(label("下载", 12, SUB, false));
+        flex(downHead, label("下载", 12, SUB, false));
+        if (on) {
+            downSparkline = new SparklineView(MINT);
+            downSparkline.setSamples(dial.downHistory, dial.historyCursor);
+            downHead.addView(downSparkline, dp(52), dp(20));
+        }
         add(downTile, downHead, 0);
         down = line("0B/s", 19, TEXT, true);
         add(downTile, down, 6);
@@ -502,7 +525,12 @@ public final class MainActivity extends Design implements Dial.Listener {
         LinearLayout upHead = box(true);
         upHead.addView(miniBadge(7, UP_COLOR));
         gap(upHead, 7);
-        upHead.addView(label("上传", 12, SUB, false));
+        flex(upHead, label("上传", 12, SUB, false));
+        if (on) {
+            upSparkline = new SparklineView(UP_COLOR);
+            upSparkline.setSamples(dial.upHistory, dial.historyCursor);
+            upHead.addView(upSparkline, dp(52), dp(20));
+        }
         add(upTile, upHead, 0);
         up = line("0B/s", 19, TEXT, true);
         add(upTile, up, 6);
@@ -513,7 +541,7 @@ public final class MainActivity extends Design implements Dial.Listener {
 
         if (on) refreshDashboardMetrics();
 
-        LinearLayout node = dashboardRow(1, "当前节点", noNode ? "尚未选择" : dial.activeDisplayLabel(),
+        LinearLayout node = dashboardRow(1, MINT, "当前节点", noNode ? "尚未选择" : dial.activeDisplayLabel(),
                 () -> { if (noNode) go(3); else openQuickNodeSwitcher(); });
         nodeTitle = (TextView) ((LinearLayout) node.getChildAt(2)).getChildAt(1);
         if (!noNode) {
@@ -526,8 +554,8 @@ public final class MainActivity extends Design implements Dial.Listener {
         } else node.addView(glyph(5, SUB), dp(22), dp(22));
         int depCount = dial.activeDeps().size();
         String appSummary = dial.apps().size() + " 个主应用 · " + depCount + " 个关联";
-        LinearLayout apps = dashboardRow(2, "按应用代理", appSummary, () -> go(2));
-        TextView preset = withIcon(action(presetLabel(), false, this::openPresetManager), 9, true, MINT);
+        LinearLayout apps = dashboardRow(2, LIGHT_THEME ? 0xff2563eb : 0xff60a5fa, "按应用代理", appSummary, () -> go(2));
+        TextView preset = withIcon(action(presetLabel(), false, this::openPresetManager), 9, true, SUB);
         preset.setMaxWidth(dp(120));
         preset.setSingleLine();
         preset.setEllipsize(TextUtils.TruncateAt.END);
@@ -536,7 +564,7 @@ public final class MainActivity extends Design implements Dial.Listener {
         String subText = activeProfile.optString("name", "尚未添加");
         String shortUsage = usageBrief(activeProfile.optJSONObject("usage"));
         if (!shortUsage.isEmpty()) subText += " · " + shortUsage;
-        LinearLayout sub = dashboardRow(3, "当前订阅", subText, () -> go(3));
+        LinearLayout sub = dashboardRow(3, LIGHT_THEME ? 0xff7c3aed : 0xffa78bfa, "当前订阅", subText, () -> go(3));
         sub.addView(glyph(5, SUB), dp(22), dp(22));
 
         AppUpdate.Release release = dial.availableUpdate;
@@ -545,7 +573,7 @@ public final class MainActivity extends Design implements Dial.Listener {
         pad(updateCard, 15, 12);
 
         updateIdleBox = box(true);
-        updateIdleBox.addView(iconBadge(6, MINT));
+        updateIdleBox.addView(iconBadge(6, LIGHT_THEME ? 0xffd97706 : 0xfff59e0b));
         gap(updateIdleBox, 13);
         LinearLayout updateDetail = box(false);
         add(updateDetail, label("程序更新", 12, SUB, false), 0);
@@ -618,10 +646,10 @@ public final class MainActivity extends Design implements Dial.Listener {
         dial.applyUpdate();
     }
 
-    private LinearLayout dashboardRow(int index, String title, String text, Runnable action) {
+    private LinearLayout dashboardRow(int index, int tint, String title, String text, Runnable action) {
         LinearLayout row = card(true, false);
         pad(row, 14, 12);
-        row.addView(iconBadge(index, MINT));
+        row.addView(iconBadge(index, tint));
         gap(row, 13);
         LinearLayout detail = box(false);
         add(detail, label(title, 12, SUB, false), 0);
@@ -688,28 +716,40 @@ public final class MainActivity extends Design implements Dial.Listener {
         click(compactRow, () -> compactSwitch.setChecked(!compactSwitch.isChecked()));
         add(body, compactRow, 12);
 
-        String[] probeLabels = {"Google 静态资源", "Cloudflare", "Google"};
-        TextView probeBtn = action("测速地址 · " + probeLabels[dial.probeIndex()], false, null);
-        click(probeBtn, () -> themed(dialogBuilder()
-                .setTitle("测速地址")
-                .setSingleChoiceItems(probeLabels, dial.probeIndex(), (choice, index) -> {
-                    choice.dismiss();
-                    if (index != dial.probeIndex()) {
-                        dial.changeProbe(index);
-                        probeBtn.setText("测速地址 · " + probeLabels[index]);
-                    }
-                }).create()).show());
-        add(body, probeBtn, 12);
-
-        TextView diagBtn = action("连接诊断", false, this::diagnostics);
-        add(body, diagBtn, 10);
-
         holder[0] = themed(dialogBuilder()
                 .setTitle("设置")
                 .setView(body)
                 .setPositiveButton("完成", null)
                 .create());
         holder[0].show();
+    }
+
+    private View iconAction(int iconIndex, boolean accent, Runnable tap, String desc, boolean busy) {
+        FrameLayout btn = new FrameLayout(this);
+        btn.setBackground(shape(accent ? PRIMARY_BG : INSET, 10, accent ? 0 : LINE));
+        btn.setContentDescription(desc);
+        if (busy) {
+            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+            bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent ? PRIMARY_TEXT : TEXT));
+            btn.addView(bar, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        } else {
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER);
+            iv.setImageDrawable(iconDrawable(iconIndex, 17, accent ? PRIMARY_TEXT : TEXT));
+            btn.addView(iv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        }
+        click(btn, tap);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
+        return btn;
+    }
+
+    private void openAddSubscriptionMenu() {
+        themed(dialogBuilder()
+                .setTitle("添加订阅")
+                .setItems(new String[]{"添加远程订阅链接", "从本地文件导入"}, (d, which) -> {
+                    if (which == 0) edit(null, null);
+                    else pickFile();
+                }).create()).show();
     }
 
     private void openQuickNodeSwitcher() {
@@ -978,7 +1018,6 @@ public final class MainActivity extends Design implements Dial.Listener {
                         render();
                     }).show()), 16);
         }
-        if (count > 0) add(content, action("从文件导入", false, this::pickFile), 16);
     }
 
     private String usageBrief(JSONObject usage) {
@@ -1206,11 +1245,7 @@ public final class MainActivity extends Design implements Dial.Listener {
             bar.addView(loading(importBtn, dial.working("importGroup")));
             gap(bar, 6);
         }
-        TextView addBtn = withIcon(action("新建", true, () -> openStrategyGroupEditor(null)), 10, false, PRIMARY_TEXT);
-        addBtn.setTextSize(12);
-        addBtn.setMinHeight(dp(34));
-        pad(addBtn, 11, 6);
-        bar.addView(loading(addBtn, dial.working("newGroup")));
+        bar.addView(iconAction(10, false, () -> openStrategyGroupEditor(null), "新建策略组", dial.working("newGroup")));
         add(strategyHeader, bar, 0);
 
         JSONArray groups = dial.groups();
@@ -1348,14 +1383,10 @@ public final class MainActivity extends Design implements Dial.Listener {
 
         LinearLayout memberHeader = box(true);
         flex(memberHeader, label("节点顺序", 13, SUB, false));
-        TextView addMemberBtn = withIcon(action("添加节点", true, () -> {
+        memberHeader.addView(iconAction(10, false, () -> {
             nameInput.clearFocus();
             openCrossSubNodePicker(members, membersContainer::render);
-        }), 10, false, PRIMARY_TEXT);
-        addMemberBtn.setTextSize(12);
-        addMemberBtn.setMinHeight(dp(34));
-        pad(addMemberBtn, 10, 6);
-        memberHeader.addView(addMemberBtn);
+        }, "添加节点", false));
         add(form, memberHeader, 14);
         add(form, membersContainer, 6);
 
@@ -2030,6 +2061,9 @@ public final class MainActivity extends Design implements Dial.Listener {
         TextView latency, depsBtn;
         ImageView icon, star;
         TextView check;
+        FrameLayout addBtn;
+        ImageView addIcon;
+        ProgressBar addSpin;
         AppInfo data;
 
         Row(boolean node) {
@@ -2070,7 +2104,16 @@ public final class MainActivity extends Design implements Dial.Listener {
                 check = action("", false, () -> chooseApp(data));
                 check.setTextSize(13);
                 pad(check, 10, 6);
-                card.addView(check, dp(60), dp(42));
+                card.addView(check, dp(58), dp(38));
+                addBtn = new FrameLayout(MainActivity.this);
+                addIcon = new ImageView(MainActivity.this);
+                addIcon.setScaleType(ImageView.ScaleType.CENTER);
+                addBtn.addView(addIcon, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+                addSpin = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleSmall);
+                addSpin.setVisibility(View.GONE);
+                addBtn.addView(addSpin, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+                click(addBtn, () -> chooseApp(data));
+                card.addView(addBtn, dp(38), dp(38));
                 click(card, () -> manageApp(data));
                 card.setOnLongClickListener(v -> {
                     packageDetails(data.pkg, info.getText().toString());
@@ -2111,13 +2154,27 @@ public final class MainActivity extends Design implements Dial.Listener {
                 depsBtn.setVisibility(saved ? View.VISIBLE : View.GONE);
                 depsBtn.setText("线路");
                 icon.setImageDrawable(a.icon);
-                check.setText(selected ? "已开" : saved ? "已关" : "添加");
-                check.setTextColor(selected ? ON_MINT : saved ? SUB : MINT);
-                check.setBackground(shape(selected ? MINT : INSET, 12, selected ? MINT : FAINT));
-                check.setSelected(selected);
-                loading(check, a.pkg.equals(scanning) || dial.working("app:" + a.pkg));
+                boolean busy = a.pkg.equals(scanning) || dial.working("app:" + a.pkg);
+                if (saved) {
+                    addBtn.setVisibility(View.GONE);
+                    check.setVisibility(View.VISIBLE);
+                    check.setText(selected ? "已开" : "已关");
+                    check.setTextColor(selected ? ON_MINT : SUB);
+                    check.setBackground(shape(selected ? MINT : INSET, 10, selected ? MINT : FAINT));
+                    check.setSelected(selected);
+                    loading(check, busy);
+                    check.setContentDescription(a.name + (selected ? "，关闭代理" : "，开启代理"));
+                } else {
+                    check.setVisibility(View.GONE);
+                    addBtn.setVisibility(View.VISIBLE);
+                    addBtn.setBackground(shape(INSET, 10, LINE));
+                    addIcon.setImageDrawable(iconDrawable(10, 16, TEXT));
+                    addIcon.setVisibility(busy ? View.GONE : View.VISIBLE);
+                    addSpin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(MINT));
+                    addSpin.setVisibility(busy ? View.VISIBLE : View.GONE);
+                    addBtn.setContentDescription(a.name + "，添加到我的应用");
+                }
                 loading(depsBtn, dial.working("route:" + a.pkg) || a.pkg.equals(dial.diagnosing));
-                check.setContentDescription(a.name + (selected ? "，关闭代理" : saved ? "，开启代理" : "，添加到我的应用"));
             }
         }
     }

@@ -81,6 +81,42 @@ internal static class ThemeManager
         SetBrush(dict, "MintSoft", p.MintSoft);
         SetBrush(dict, "SkySoft", p.SkySoft);
 
+        // Translucent window tint lets Win11 Acrylic/Mica shine through while preserving legibility.
+        SetBrush(dict, "WindowTint", (isLight ? "#A6" : "#9E") + p.Canvas[1..]);
+        dict["Ambient"] = Parse((isLight ? "#2A" : "#34") + p.Mint[1..]);
+        dict["AccentGlow"] = Parse((isLight ? "#24" : "#38") + p.Sky[1..]);
+        var glassEdge = Parse(isLight ? "#200C3763" : "#18FFFFFF");
+        dict["GlassEdge"] = glassEdge;
+
+        // Clean, deep translucent glass surfaces (no muddy gray top wash).
+        SetBrush(dict, "GlassBase", isLight ? "#D2FFFFFF" : "#B4" + p.Panel[1..]);
+        SetBrush(dict, "RailBase", isLight ? "#A8FFFFFF" : "#7A" + p.Rail[1..]);
+
+        // Whisper-clean translucent active nav capsule (matching Android's Liquid Glass indicator).
+        SetBrush(dict, "PillBase", isLight ? "#182563EB" : "#1AFFFFFF");
+        SetBrush(dict, "PillEdge", isLight ? "#282563EB" : "#22FFFFFF");
+
+        // Restrained, desktop-native button tokens (no plastic gloss).
+        SetBrush(dict, "AccentGlassBg", (isLight ? "#16" : "#1C") + p.Mint[1..]);
+        SetBrush(dict, "AccentGlassHover", (isLight ? "#26" : "#2E") + p.Mint[1..]);
+        SetBrush(dict, "AccentGlassEdge", (isLight ? "#36" : "#3C") + p.Mint[1..]);
+        SetBrush(dict, "ButtonBg", isLight ? "#CCFFFFFF" : "#0EFFFFFF");
+        SetBrush(dict, "ButtonHover", isLight ? "#F2FFFFFF" : "#1AFFFFFF");
+        SetBrush(dict, "ButtonBorder", isLight ? "#1E0F172A" : "#18FFFFFF");
+        SetBrush(dict, "ButtonHoverBorder", isLight ? "#320F172A" : "#2CFFFFFF");
+        // Ensure WPF-UI TitleBar caption buttons always follow our theme ink.
+        SetBrush(dict, "TextFillColorPrimaryBrush", p.Ink);
+        SetBrush(dict, "TextFillColorSecondaryBrush", p.Muted);
+
+        // Delicate opposing diagonal specular rim (restrained, never harsh).
+        var glassRim = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        glassRim.GradientStops.Add(new GradientStop(Parse(isLight ? "#E6FFFFFF" : "#54FFFFFF"), 0));
+        glassRim.GradientStops.Add(new GradientStop(glassEdge, 0.24));
+        glassRim.GradientStops.Add(new GradientStop(glassEdge, 0.78));
+        glassRim.GradientStops.Add(new GradientStop(Parse(isLight ? "#B8FFFFFF" : "#34ECF7FF"), 1));
+        glassRim.Freeze();
+        dict["GlassRim"] = glassRim;
+
         var hero = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0.7) };
         hero.GradientStops.Add(new GradientStop(Parse(p.HeroStart), 0));
         hero.GradientStops.Add(new GradientStop(Parse(p.HeroMid), 0.55));
